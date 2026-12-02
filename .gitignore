@@ -1,0 +1,5 @@
+target/
+*.old.exe
+*.new.exe
+_STAND.md
+knipsy.exe
