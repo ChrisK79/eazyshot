@@ -316,10 +316,15 @@ mod tests {
         println!("OK getauscht: {} (alt: {})", exe.display(), alt.display());
     }
 
+    // eigenes Release: tag lesbar, exe ladbar, SHA-256 = digest; gleiche Version = kein Update
     #[test]
-    fn repo_fehlt_noch() {
-        let e = https_bytes(&format!("https://api.github.com/repos/{}/releases/latest", REPO)).unwrap_err();
-        println!("Meldung: {}", e);
-        assert!(e.contains("kein Release"));
+    fn eigenes_release() {
+        let json = String::from_utf8_lossy(&https_bytes(&format!("https://api.github.com/repos/{}/releases/latest", REPO)).unwrap()).to_string();
+        let (tag, _) = json_wert(&json, "tag_name", 0).unwrap();
+        let d = exe_asset(&json).unwrap();
+        let daten = https_bytes(&d.url).unwrap();
+        assert_eq!(daten.len() as u64, d.groesse);
+        assert_eq!(sha256_hex(&daten), d.sha256.clone().expect("digest fehlt"));
+        println!("OK {} tag={} bytes={} neuer als {}? {}", REPO, tag, daten.len(), crate::VERSION, neuer(&tag, crate::VERSION));
     }
 }
