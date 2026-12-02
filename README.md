@@ -1,12 +1,22 @@
 # Knipsy
 
-A tiny Windows screenshot tool: press **Print Screen**, drag a region with a magnifier, and the image is in your clipboard. No editor, no settings, no files. Just a single `.exe` (about 400 KB).
+[![Download](https://img.shields.io/github/v/release/ChrisK79/knipsy?label=Download&style=for-the-badge&color=2ea44f)](https://github.com/ChrisK79/knipsy/releases/latest/download/knipsy.exe)
 
-## Download
+**Windows** `knipsy.exe` – one file, no installation, about 400 KB.
 
-Get `knipsy.exe` from the [latest release](https://github.com/ChrisK79/knipsy/releases/latest) and start it. No installation, no admin rights.
+A tiny screenshot tool: press **Print Screen**, drag a region with the magnifier, and the image is in your clipboard. No editor, no settings, no files.
 
-Windows SmartScreen may warn you the first time because the exe is not code-signed: *More info → Run anyway*.
+| Select a region with the magnifier | Copied to the clipboard |
+|---|---|
+| ![Region selection with magnifier](assets/auswahl.png) | ![Notice after copying](assets/meldung.png) |
+
+## Download and start
+
+1. Click **Download** above (or get `knipsy.exe` from the [release page](https://github.com/ChrisK79/knipsy/releases/latest)) and put it in a folder of its own, e.g. `%LOCALAPPDATA%\Programs\Knipsy\`.
+2. Start it. The exe is not code-signed, so Windows SmartScreen may warn the first time: *More info → Run anyway*.
+3. Right-click the tray icon → *Mit Windows starten* sets up autostart. Updates install themselves.
+
+Windows 10/11, no admin rights needed. Use at your own risk.
 
 ## How it works
 
@@ -29,6 +39,8 @@ If another tool (Greenshot, OneDrive, Windows *Print Screen opens Snipping Tool*
 Note: the user interface is in German.
 
 ## Deutsch
+
+[**knipsy.exe herunterladen**](https://github.com/ChrisK79/knipsy/releases/latest/download/knipsy.exe) – eine Datei, keine Installation.
 
 Kleines Screenshot-Tool für Windows: **Druck** drücken, Bereich mit Lupe aufziehen, beim Loslassen liegt das Bild in der Zwischenablage. Esc bricht ab, Pfeiltasten verschieben um 1 Pixel. Rechtsklick aufs Symbol im Infobereich: Haken *Mit Windows starten*, *Nach Update suchen*, *Beenden*. Updates kommen automatisch aus diesem Repository.
 
