@@ -1,6 +1,7 @@
 // EazyShot - Bildschirmbereich mit Lupe auswaehlen und direkt in die Zwischenablage kopieren
-// Version: 0.6.1 (07.12.2026 11:41)
+// Version: 0.7 (07.12.2026 13:22)
 // Changelog:
+// 07.12.2026 13:22 - Bildfenster: Titelleiste lila (Iconfarbe #534AB7, Schrift weiss, per DWM), Leiste oben (hell-lila) mit Kopieren, Schnellspeichern, Speichern, Pin, Zahnrad links + Restzeiten rechts; Malwerkzeuge in einer Zeile unten; Symbole oben einheitlich lila (Wunsch User)
 // 07.12.2026 11:41 - schmale Fenster: Leiste mit zwei Zeilen (oben alle Malwerkzeuge, unten Hinweis/Restzeiten + Kopieren, Schnellspeichern, Speichern, Pin, Zahnrad) statt "..."-Menue (Wunsch User); Text-Werkzeug als Buchstabe "A"; Mindestbreite 384 px; Schalter --menue entfaellt
 // 07.12.2026 10:42 - Fenster passend zum Screenshot (schmale Leiste Variante B mit "..."-Menue: X, Farben, eigene Farbe, Strichstaerke, Rueckgaengig, Pin, Restzeiten), Groesse nur im Titel, Titel nach Speichern mit vollem Pfad; Schnellspeichern (Blitz, Strg+Umschalt+S) in Ordner aus den Einstellungen (Standard Bilder\EazyShot, wird angelegt), Speichern-Dialog PNG oder JPG, Dateityp fuer Schnell-/Autospeichern; eigene Farbe (+, Windows-Farbwahl, gemerkt); Text-Werkzeug (tippen, Enter, Esc, Groesse per Knopf/Mausrad); --vorschau-breit, --menue
 // 07.12.2026 10:04 - Malwerkzeuge im Bildfenster (Stift, Rechteck, Kreis, X, 4 Farben, Rueckgaengig/Strg+Z), Markierungen beim Kopieren/Speichern eingerechnet; Zahnrad + Tray "Einstellungen..." (einst.rs): Fensterposition, automatisch speichern nach X Minuten in Bilder, automatisch schliessen nach Y Minuten, Restzeit im Titel + x zum Abbrechen, Strichstaerke-Knopf (HKCU\Software\EazyShot); --vorschau mit Beispiel-Markierungen, --vorschau-speichern, --einstellungen
@@ -40,7 +41,7 @@ mod bild;
 mod einst;
 mod update;
 
-pub const VERSION: &str = "0.6.1";
+pub const VERSION: &str = "0.7";
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_WERT: &str = "EazyShot";
 const ICO: &[u8] = include_bytes!("../eazyshot.ico");

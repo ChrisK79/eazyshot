@@ -1,14 +1,14 @@
-// bild.rs - eigenes Fenster je Screenshot: oben das Bild, unten die Leiste.
-// Breites Fenster: alles in einer Zeile - links Stift, Rechteck, Kreis, Text, X, Farben (+ eigene), Strichstaerke,
-// Rueckgaengig, Mitte Hinweis / Restzeiten; rechts Kopieren, Schnellspeichern, Speichern, Pin, Zahnrad.
-// Schmales Fenster: zwei Zeilen - oben dieselben Malwerkzeuge, unten links Hinweis / Restzeiten, rechts Kopieren,
-// Schnellspeichern, Speichern, Pin, Zahnrad. Dazu die Einblendung in der Bildschirmmitte.
+// bild.rs - eigenes Fenster je Screenshot (Titelleiste lila in der Iconfarbe): Leiste oben, Bild, Leiste unten.
+// Leiste oben (hell-lila): links Kopieren, Schnellspeichern, Speichern, Pin, Zahnrad (einheitlich lila), Mitte Hinweis,
+// rechts Restzeiten mit x. Leiste unten: Stift, Rechteck, Kreis, Text, X, Farben (+ eigene), Strichstaerke, Rueckgaengig.
+// Dazu die Einblendung in der Bildschirmmitte.
 // Strg+C = kopieren, Strg+S = speichern unter, Strg+Umschalt+S = schnell speichern, Strg+Z = rueckgaengig, Esc = schliessen.
 // Markierungen (auch Text) liegen in Bildkoordinaten; Kopieren/Speichern/Autospeichern rechnen sie ins Bild.
 
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Graphics::GdiPlus::*;
 use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
@@ -21,11 +21,13 @@ use crate::{app, einst, in_zwischenablage, rgb, schrift, wide};
 
 pub const KLASSE: &str = "EazyShotBild";
 pub const KLASSE_EIN: &str = "EazyShotEinblendung";
-const LEISTE: f32 = 36.0; // Hoehe der Leiste unten, eine Zeile (bei 100 %)
-const LEISTE2: f32 = 68.0; // Hoehe der Leiste mit zwei Zeilen
+const LEISTE: f32 = 36.0; // Hoehe je Leiste (oben und unten, bei 100 %)
 const RAND: f32 = 8.0; // Abstand Bild zum Fensterrand
-const MIN_BREITE: f32 = 384.0; // Client-Breite mindestens (zweizeilig: alle Malwerkzeuge in Zeile 1)
-const MITTE_BREIT: f32 = 210.0; // so viel Platz braucht die Mitte, damit alles in eine Zeile kommt (2 Restzeiten)
+const MIN_BREITE: f32 = 384.0; // Client-Breite mindestens (oben 5 Knoepfe + 2 Restzeiten, unten alle Malwerkzeuge)
+// Iconfarbe (lila Kachel) fuer Titelleiste und Symbole oben, hell-lila fuer die Leiste oben
+const LILA: (u32, u32, u32) = (0x53, 0x4A, 0xB7);
+const LILA_HELL: (u32, u32, u32) = (0xEE, 0xED, 0xFE);
+const LILA_HOVER: (u32, u32, u32) = (0xDC, 0xD9, 0xFB);
 const KNOPF_B: f32 = 30.0;
 const KNOPF_H: f32 = 26.0;
 const PUNKT_B: f32 = 20.0; // Platz je Farbpunkt
@@ -220,10 +222,9 @@ pub unsafe fn oeffnen(pix: Vec<u8>, w: i32, h: i32, sx: i32, sy: i32, arbeit: RE
     });
     let rand = (RAND * scale) as i32;
     let stil = WS_OVERLAPPEDWINDOW;
-    // Client-Groesse: Bild 1:1, mindestens MIN_BREITE, hoechstens 90 % des Arbeitsbereichs; Leiste 1 oder 2 Zeilen
+    // Client-Groesse: Bild 1:1, mindestens MIN_BREITE, hoechstens 90 % des Arbeitsbereichs; Leiste oben + Rand + Leiste unten
     let mut cw = (w + 2 * rand).max((MIN_BREITE * scale) as i32);
-    let leiste = leiste_h(scale, cw, &b);
-    let mut ch = h + leiste + rand;
+    let mut ch = h + leisten_h(scale) + rand;
     let mut rc = RECT { left: 0, top: 0, right: cw, bottom: ch };
     AdjustWindowRectEx(&mut rc, stil, 0, 0);
     let rahmen_w = (rc.right - rc.left) - cw;
@@ -234,8 +235,8 @@ pub unsafe fn oeffnen(pix: Vec<u8>, w: i32, h: i32, sx: i32, sy: i32, arbeit: RE
     ch = ch.min(max_h - rahmen_h);
     let fw = cw + rahmen_w;
     let fh = ch + rahmen_h;
-    // Position nach Einstellung; "an der Stelle" = Fenster um Rand und Titelleiste nach links/oben versetzt
-    let stelle = (sx - rand + rc.left, sy - rand + rc.top);
+    // Position nach Einstellung; "an der Stelle" = Fenster um Rand, Leiste oben und Titelleiste nach links/oben versetzt
+    let stelle = (sx - rand + rc.left, sy - rand - (LEISTE * scale) as i32 + rc.top);
     let mut m: POINT = zeroed();
     GetCursorPos(&mut m);
     let hm = MonitorFromPoint(m, MONITOR_DEFAULTTONEAREST);
@@ -264,6 +265,7 @@ pub unsafe fn oeffnen(pix: Vec<u8>, w: i32, h: i32, sx: i32, sy: i32, arbeit: RE
     }
     SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, a.icon_klein as isize);
     SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, a.icon_gross as isize);
+    titelleiste_faerben(hwnd);
     if auto {
         SetTimer(hwnd, T_AUTO, 1000, None);
     }
@@ -313,6 +315,17 @@ pub unsafe fn als_vorschau(h: HWND, echt: bool, breit: bool) {
     }
 }
 
+// Titelleiste in der Iconfarbe, Schrift weiss, Rahmen lila (DWM, ab Windows 11; Windows 10 ignoriert es = Standardfarbe)
+unsafe fn titelleiste_faerben(h: HWND) {
+    let (r, g, bl) = LILA;
+    let lila: u32 = rgb(r, g, bl);
+    let weiss: u32 = rgb(0xFF, 0xFF, 0xFF);
+    let n = size_of::<u32>() as u32;
+    DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR as u32, &lila as *const u32 as *const _, n);
+    DwmSetWindowAttribute(h, DWMWA_TEXT_COLOR as u32, &weiss as *const u32 as *const _, n);
+    DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR as u32, &lila as *const u32 as *const _, n);
+}
+
 fn bild_von(h: HWND) -> Option<&'static mut Bild> {
     let p = unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) } as *mut Bild;
     if p.is_null() { None } else { Some(unsafe { &mut *p }) }
@@ -322,22 +335,31 @@ fn bild_von(h: HWND) -> Option<&'static mut Bild> {
 
 struct Lage {
     r: [Option<RECT>; ANZ],
-    breit: bool,
-    mitte: RECT, // Platz fuer Hinweis / Restzeiten
+    mitte: RECT, // Leiste oben rechts der Knoepfe: Hinweis links, Restzeiten rechts
 }
 
 fn farb_anzahl(b: &Bild) -> usize {
     if b.eigene.is_some() { 5 } else { 4 }
 }
 
-// breit: alles in einer Zeile; reicht der Platz in der Mitte nicht, schmale Leiste (Variante B)
+// oben: Kopieren, Schnellspeichern, Speichern, Pin, Zahnrad links, Mitte bis zum rechten Rand; unten: Malwerkzeuge
 fn lage(s: f32, rc: &RECT, b: &Bild) -> Lage {
     let z = |v: f32| (v * s) as i32;
     let (bw, bh, pb) = (z(KNOPF_B), z(KNOPF_H), z(PUNKT_B));
     let leiste = z(LEISTE);
+    let mut r: [Option<RECT>; ANZ] = [None; ANZ];
+    // Leiste oben
+    let yo = (leiste - bh) / 2;
+    let abst = z(4.0);
+    let mut xo = z(RAND);
+    for i in [K_KOPIEREN, K_SCHNELL, K_SPEICHERN, K_PIN, K_EINST] {
+        r[i] = Some(RECT { left: xo, top: yo, right: xo + bw, bottom: yo + bh });
+        xo += bw + abst;
+    }
+    let mitte = RECT { left: xo + z(6.0), top: yo, right: rc.right - z(RAND), bottom: yo + bh };
+    // Leiste unten
     let y = rc.bottom - leiste + (leiste - bh) / 2;
     let kn = |x: i32, w: i32| Some(RECT { left: x, top: y, right: x + w, bottom: y + bh });
-    let mut r: [Option<RECT>; ANZ] = [None; ANZ];
     let mut x = z(RAND);
     for art in REIHE_BREIT {
         r[K_WERKZEUG + art as usize] = kn(x, bw);
@@ -353,47 +375,22 @@ fn lage(s: f32, rc: &RECT, b: &Bild) -> Lage {
     r[K_DICKE] = kn(x, bw);
     x += bw + z(2.0);
     r[K_RUECK] = kn(x, bw);
-    x += bw;
-    let abst = z(4.0);
-    let rechts = rc.right - z(8.0) - 5 * bw - 4 * abst;
-    let mut xr = rechts;
-    for i in [K_KOPIEREN, K_SCHNELL, K_SPEICHERN, K_PIN, K_EINST] {
-        r[i] = kn(xr, bw);
-        xr += bw + abst;
-    }
-    let mitte = RECT { left: x + z(10.0), top: rc.bottom - leiste, right: rechts - z(6.0), bottom: rc.bottom };
-    if mitte.right - mitte.left >= z(MITTE_BREIT) {
-        return Lage { r, breit: true, mitte };
-    }
-    // zwei Zeilen: oben dieselben Malwerkzeuge (Zeile 1 nach oben verschoben), unten Hinweis/Restzeiten + rechte Knoepfe
-    let hoch = z(LEISTE2) - leiste; // Zeile 2 liegt dort, wo die einzeilige Leiste laege
-    for k in r.iter_mut().flatten() {
-        k.top -= hoch;
-        k.bottom -= hoch;
-    }
-    let y2 = rc.bottom - leiste + (leiste - bh) / 2;
-    for i in [K_KOPIEREN, K_SCHNELL, K_SPEICHERN, K_PIN, K_EINST] {
-        if let Some(k) = r[i].as_mut() {
-            k.top = y2;
-            k.bottom = y2 + bh;
-        }
-    }
-    let mitte = RECT { left: z(RAND) + z(4.0), top: y2, right: rechts - z(6.0), bottom: y2 + bh };
-    Lage { r, breit: false, mitte }
+    Lage { r, mitte }
 }
 
-// Hoehe der Leiste fuer eine Client-Breite: eine Zeile, wenn alles passt, sonst zwei
-fn leiste_h(s: f32, breite: i32, b: &Bild) -> i32 {
-    let rc = RECT { left: 0, top: 0, right: breite, bottom: 1000 };
-    if lage(s, &rc, b).breit { (LEISTE * s) as i32 } else { (LEISTE2 * s) as i32 }
+// Hoehe beider Leisten zusammen (oben + unten)
+fn leisten_h(s: f32) -> i32 {
+    2 * (LEISTE * s) as i32
 }
 
-// Restzeiten (Mitte der Leiste): je laufendem Ablauf (0 = Speichern, 1 = Schliessen) Text + kleines x
+// Restzeiten (Leiste oben rechts, rechtsbuendig): je laufendem Ablauf (0 = Speichern, 1 = Schliessen) Text + kleines x
 fn zeit_knoepfe(s: f32, mitte: &RECT, b: &Bild) -> Vec<(usize, RECT, RECT)> {
-    let mut x = mitte.left;
     let xb = (16.0 * s) as i32;
-    // Textbreite 80 px, bei wenig Platz (zweizeilig, schmal) bis 70 px enger
-    let tw = ((mitte.right - mitte.left) / 2 - xb - (6.0 * s) as i32).clamp((70.0 * s) as i32, (80.0 * s) as i32);
+    let abst = (6.0 * s) as i32;
+    let anz = [b.auto_ende, b.zu_ende].iter().filter(|e| **e != 0).count() as i32;
+    // Textbreite 80 px, bei wenig Platz bis 70 px enger
+    let tw = ((mitte.right - mitte.left) / 2 - xb - abst).clamp((70.0 * s) as i32, (80.0 * s) as i32);
+    let mut x = mitte.right - anz * (tw + xb) - (anz - 1).max(0) * abst;
     let ym = (mitte.top + mitte.bottom) / 2;
     let mut v = Vec::new();
     for (art, ende) in [(0usize, b.auto_ende), (1, b.zu_ende)] {
@@ -449,14 +446,13 @@ unsafe fn gespeichert_titel(h: HWND, b: &mut Bild, pfad: &str) {
 
 // Lage des Bildes im Fenster: x, y, Breite, Hoehe, Faktor (1:1 oder verkleinert)
 fn bildlage(s: f32, rc: &RECT, b: &Bild) -> (i32, i32, i32, i32, f32) {
-    let leiste = leiste_h(s, rc.right, b);
     let rand = (RAND * s) as i32;
     let aw = (rc.right - 2 * rand).max(1);
-    let ah = (rc.bottom - leiste - rand).max(1);
+    let ah = (rc.bottom - leisten_h(s) - rand).max(1);
     let fak = (aw as f32 / b.w as f32).min(ah as f32 / b.h as f32).min(1.0);
     let dw = ((b.w as f32 * fak) as i32).max(1);
     let dh = ((b.h as f32 * fak) as i32).max(1);
-    (rand, rand, dw, dh, fak)
+    (rand, (LEISTE * s) as i32 + rand, dw, dh, fak)
 }
 
 // Client-Punkt -> Bildkoordinate (am Bildrand eingefangen); None wenn ausserhalb und streng
@@ -637,12 +633,20 @@ unsafe fn knopf_zeichnen(dc: HDC, s: f32, b: &Bild, i: usize, r: &RECT, hover: i
         || (i == K_SCHNELL && matches!(b.hinweis, H_SCHNELL_OK | H_AUTO_OK));
     let fehler = (i == K_KOPIEREN && b.hinweis == H_FEHLER) || (i == K_SCHNELL && matches!(b.hinweis, H_AUTO_FEHLER | H_SCHNELL_FEHLER | H_ZU_FEHLER));
     let leer = i == K_RUECK && b.formen.is_empty();
+    let oben = i <= K_EINST; // Knoepfe der Leiste oben: einheitlich lila
+    let lila = rgb(LILA.0, LILA.1, LILA.2);
     let (fuell, rahmen, farbe) = if fehler {
         (Some(rgb(0xFC, 0xEB, 0xEB)), Some(rgb(0xE2, 0x4B, 0x4A)), rgb(0xA3, 0x2D, 0x2D))
     } else if haken {
         (Some(rgb(0xEA, 0xF3, 0xDE)), Some(rgb(0x97, 0xC4, 0x59)), rgb(0x3B, 0x6D, 0x11))
+    } else if aktiv && oben {
+        (Some(lila), None, rgb(0xFF, 0xFF, 0xFF)) // Pin an: lila Flaeche, weisses Symbol
     } else if aktiv {
         (Some(rgb(0xEE, 0xED, 0xFE)), Some(rgb(0x7F, 0x77, 0xDD)), rgb(0x3C, 0x34, 0x89))
+    } else if oben && hover == i as i32 {
+        (Some(rgb(LILA_HOVER.0, LILA_HOVER.1, LILA_HOVER.2)), None, rgb(0x3C, 0x34, 0x89))
+    } else if oben {
+        (None, None, lila)
     } else if leer {
         (None, None, rgb(0xB4, 0xB2, 0xA9))
     } else if hover == i as i32 {
@@ -758,6 +762,14 @@ unsafe fn zeichne(h: HWND, dc: HDC, b: &Bild) {
     let bg = CreateSolidBrush(rgb(0xF3, 0xF2, 0xEF));
     FillRect(dc, &rc, bg);
     DeleteObject(bg);
+    // Leiste oben hell-lila mit feiner Linie darunter (gehoert sichtbar zur lila Titelleiste)
+    let lo = (LEISTE * s) as i32;
+    let ob = CreateSolidBrush(rgb(LILA_HELL.0, LILA_HELL.1, LILA_HELL.2));
+    FillRect(dc, &RECT { left: 0, top: 0, right: rc.right, bottom: lo }, ob);
+    DeleteObject(ob);
+    let ol = CreateSolidBrush(rgb(0xCE, 0xCB, 0xF6));
+    FillRect(dc, &RECT { left: 0, top: lo - 1, right: rc.right, bottom: lo }, ol);
+    DeleteObject(ol);
 
     let l = lage(s, &rc, b);
     let sym = symbolschrift((15.0 * s) as i32);
@@ -821,8 +833,8 @@ unsafe fn zeichne(h: HWND, dc: HDC, b: &Bild) {
             x_zeichnen(dc, s, &xr, b.hover == K_X + art as i32);
         }
         if !text.is_empty() {
-            if let Some(l) = zk.last() {
-                gr.left = l.2.right + (8.0 * s) as i32;
+            if let Some(l) = zk.first() {
+                gr.right = l.1.left - (8.0 * s) as i32;
             }
             SetTextColor(dc, farbe);
             DrawTextW(dc, wide(&text).as_ptr(), -1, &mut gr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
@@ -1423,7 +1435,7 @@ pub unsafe extern "system" fn bild_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 } else {
                     let mut rc: RECT = zeroed();
                     GetClientRect(h, &mut rc);
-                    rc.top = rc.bottom - (LEISTE2 * skal(h)) as i32;
+                    rc.bottom = (LEISTE * skal(h)) as i32; // Restzeiten stehen in der Leiste oben
                     InvalidateRect(h, &rc, 0);
                 }
                 return 0;
@@ -1438,7 +1450,7 @@ pub unsafe extern "system" fn bild_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_GETMINMAXINFO => {
             let mm = lp as *mut MINMAXINFO;
             let s = skal(h);
-            let mut r = RECT { left: 0, top: 0, right: (MIN_BREITE * s) as i32, bottom: ((LEISTE2 + 2.0 * RAND + 60.0) * s) as i32 };
+            let mut r = RECT { left: 0, top: 0, right: (MIN_BREITE * s) as i32, bottom: ((2.0 * LEISTE + 2.0 * RAND + 60.0) * s) as i32 };
             AdjustWindowRectEx(&mut r, WS_OVERLAPPEDWINDOW, 0, 0);
             (*mm).ptMinTrackSize.x = r.right - r.left;
             (*mm).ptMinTrackSize.y = r.bottom - r.top;
