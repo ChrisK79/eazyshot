@@ -1,11 +1,12 @@
-# Erzeuge-Icon.ps1 - zeichnet das Programm-Icon (Lupe mit Fadenkreuz) als knipsy.ico
-# Version: 1.1 (02.12.2026 13:50)
+# Erzeuge-Icon.ps1 - zeichnet das Programm-Icon (Lupe mit Fadenkreuz) als eazyshot.ico
+# Version: 1.2 (07.12.2026 08:38)
 # Changelog:
+# 07.12.2026 08:38 - umbenannt in EazyShot (eazyshot.exe, eazyshot.ico, Repo ChrisK79/eazyshot)
 # 02.12.2026 13:50 - umbenannt in Knipsy (knipsy.exe, knipsy.ico, Repo ChrisK79/knipsy)
 # 02.12.2026 13:24 - angelegt
 Add-Type -AssemblyName System.Drawing
-Write-Host "Erzeuge-Icon Version 1.1"
-$ziel = Join-Path (Split-Path $PSScriptRoot -Parent) "knipsy.ico"
+Write-Host "Erzeuge-Icon Version 1.2"
+$ziel = Join-Path (Split-Path $PSScriptRoot -Parent) "eazyshot.ico"
 $groessen = 16, 24, 32, 48, 64, 256
 $pngs = @()
 foreach ($s in $groessen) {

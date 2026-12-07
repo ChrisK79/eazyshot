@@ -1,4 +1,4 @@
-// update.rs - Autoupdate ueber GitHub Releases (ChrisK79/knipsy)
+// update.rs - Autoupdate ueber GitHub Releases (ChrisK79/eazyshot)
 // Ablauf: 60 s nach dem Start und dann alle 24 h (oder Menue "Nach Update suchen"):
 //   releases/latest lesen -> tag_name neuer als VERSION? -> erste .exe der Assets laden
 //   -> Groesse + SHA-256 (GitHub "digest") pruefen -> als <name>.new.exe neben die laufende exe
@@ -14,7 +14,7 @@ use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
-pub const REPO: &str = "ChrisK79/knipsy";
+pub const REPO: &str = "ChrisK79/eazyshot";
 pub const WM_UPDATE: u32 = WM_APP + 2;
 pub const BEREIT: usize = 1; // neue exe liegt geprueft bereit
 pub const AKTUELL: usize = 2; // nur bei manueller Pruefung gemeldet
@@ -224,7 +224,7 @@ pub fn https_bytes(url: &str) -> Result<Vec<u8>, String> {
         }
         pfad.push(0);
         let sitzung = WinHttpOpen(
-            wide(&format!("Knipsy/{}", crate::VERSION)).as_ptr(),
+            wide(&format!("EazyShot/{}", crate::VERSION)).as_ptr(),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             null(), null(), 0,
         );

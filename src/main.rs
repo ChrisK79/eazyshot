@@ -1,6 +1,7 @@
-// knipsy - Bildschirmbereich mit Lupe auswaehlen und direkt in die Zwischenablage kopieren
-// Version: 0.1 (02.12.2026 13:53)
+// EazyShot - Bildschirmbereich mit Lupe auswaehlen und direkt in die Zwischenablage kopieren
+// Version: 0.2 (07.12.2026 08:38)
 // Changelog:
+// 07.12.2026 08:38 - umbenannt in EazyShot (eazyshot.exe, Tray, Startmenue EazyShot.lnk, Autostart-Wert EazyShot, Repo ChrisK79/eazyshot); alte Knips- und Knipsy-Eintraege werden beim Start entfernt
 // 02.12.2026 13:53 - erste oeffentliche Fassung auf GitHub, neu nummeriert auf 0.1 (intern vorher 1.0 bis 1.4)
 // 02.12.2026 13:50 - umbenannt in Knipsy (exe, Tray, Startmenue, Autostart, Repo ChrisK79/knipsy); alte Knips-Eintraege werden beim Start entfernt
 // 02.12.2026 13:49 - Autoupdate ueber GitHub Releases ChrisK79/knips (update.rs), Menue "Nach Update suchen"
@@ -31,10 +32,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 mod update;
 
-pub const VERSION: &str = "0.1";
+pub const VERSION: &str = "0.2";
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const RUN_WERT: &str = "Knipsy";
-const ICO: &[u8] = include_bytes!("../knipsy.ico");
+const RUN_WERT: &str = "EazyShot";
+const ICO: &[u8] = include_bytes!("../eazyshot.ico");
 const WM_TRAY: u32 = WM_APP + 1;
 const CF_DIB_FMT: u32 = 8;
 const ZOOM: i32 = 6;
@@ -94,7 +95,7 @@ fn main() {
     unsafe {
         // Einzelinstanz; nach einem Update wartet die neue exe, bis die alte beendet ist
         let nach_update = std::env::args().any(|x| x == "--nach-update");
-        let mutex_name = wide("Local\\KnipsyEinzelinstanz");
+        let mutex_name = wide("Local\\EazyShotEinzelinstanz");
         let mut versuche = if nach_update { 50 } else { 1 };
         loop {
             let m = CreateMutexW(null(), 1, mutex_name.as_ptr());
@@ -136,33 +137,33 @@ fn main() {
         APP = Box::into_raw(a);
         let a = app();
 
-        klasse("KnipsHaupt", Some(haupt_proc), null_mut(), a.icon_gross);
-        klasse("KnipsOverlay", Some(overlay_proc), LoadCursorW(null_mut(), IDC_CROSS), a.icon_gross);
-        klasse("KnipsToast", Some(toast_proc), LoadCursorW(null_mut(), IDC_ARROW), a.icon_gross);
+        klasse("EazyShotHaupt", Some(haupt_proc), null_mut(), a.icon_gross);
+        klasse("EazyShotOverlay", Some(overlay_proc), LoadCursorW(null_mut(), IDC_CROSS), a.icon_gross);
+        klasse("EazyShotToast", Some(toast_proc), LoadCursorW(null_mut(), IDC_ARROW), a.icon_gross);
 
         a.haupt = CreateWindowExW(
             WS_EX_TOOLWINDOW,
-            wide("KnipsHaupt").as_ptr(),
-            wide("Knipsy").as_ptr(),
+            wide("EazyShotHaupt").as_ptr(),
+            wide("EazyShot").as_ptr(),
             WS_POPUP,
             0, 0, 0, 0,
             null_mut(), null_mut(), hinst, null(),
         );
         tray(NIM_ADD);
-        alte_knips_eintraege_weg();
+        alte_eintraege_weg();
         startmenue_verknuepfung();
         if autostart_an() {
             autostart_setzen(true); // Pfad nachziehen, falls die exe verschoben wurde
         }
         update::starten(a.haupt as usize);
         if nach_update {
-            sprechblase("Knipsy", &format!("Aktualisiert auf Version {}.", VERSION));
+            sprechblase("EazyShot", &format!("Aktualisiert auf Version {}.", VERSION));
         }
 
         if !tasten_holen() {
             sprechblase(
-                "Knipsy",
-                "Druck-Taste ist belegt (Greenshot, OneDrive oder Windows-Ausschneidetool?). Knipsy versucht es alle 5 Sekunden weiter. Bis dahin: Klick aufs Symbol.",
+                "EazyShot",
+                "Druck-Taste ist belegt (Greenshot, OneDrive oder Windows-Ausschneidetool?). EazyShot versucht es alle 5 Sekunden weiter. Bis dahin: Klick aufs Symbol.",
             );
             SetTimer(a.haupt, 1, 5000, None);
         }
@@ -229,7 +230,7 @@ unsafe fn tray(aktion: u32) {
     nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY;
     nid.hIcon = a.icon_klein;
-    fill(&mut nid.szTip, &format!("Knipsy {} - Druck = Bereich kopieren", VERSION));
+    fill(&mut nid.szTip, &format!("EazyShot {} - Druck = Bereich kopieren", VERSION));
     Shell_NotifyIconW(aktion, &nid);
 }
 
@@ -249,7 +250,7 @@ unsafe fn sprechblase(titel: &str, text: &str) {
 unsafe fn menue() {
     let a = app();
     let m = CreatePopupMenu();
-    AppendMenuW(m, MF_STRING | MF_GRAYED, 0, wide(&format!("Knipsy {}", VERSION)).as_ptr());
+    AppendMenuW(m, MF_STRING | MF_GRAYED, 0, wide(&format!("EazyShot {}", VERSION)).as_ptr());
     AppendMenuW(m, MF_SEPARATOR, 0, null());
     AppendMenuW(m, MF_STRING, 10, wide("Bereich aufnehmen\tDruck").as_ptr());
     let haken = if autostart_an() { MF_CHECKED } else { MF_UNCHECKED };
@@ -268,7 +269,7 @@ unsafe fn menue() {
         12 => {
             let neu = !autostart_an();
             autostart_setzen(neu);
-            sprechblase("Knipsy", if neu { "Startet ab jetzt mit Windows." } else { "Startet nicht mehr mit Windows." });
+            sprechblase("EazyShot", if neu { "Startet ab jetzt mit Windows." } else { "Startet nicht mehr mit Windows." });
         }
         11 => {
             tray(NIM_DELETE);
@@ -292,25 +293,27 @@ unsafe fn update_einspielen() {
             tray(NIM_DELETE);
             DestroyWindow(a.haupt);
         }
-        Err(e) => sprechblase("Knipsy - Update", &format!("Update auf {} fehlgeschlagen: {}", neu, e)),
+        Err(e) => sprechblase("EazyShot - Update", &format!("Update auf {} fehlgeschlagen: {}", neu, e)),
     }
 }
 
 // ---------- Autostart und Startmenue ----------
 
-// Vorgaenger hiess "Knips" (bis 1.3): dessen Autostart-Wert und Startmenue-Verknuepfung entfernen;
-// war dort Autostart an, wird er fuer Knipsy uebernommen
-unsafe fn alte_knips_eintraege_weg() {
-    let alt = wide("Knips");
-    let mut buf = [0u16; 1024];
-    let mut cb = (buf.len() * 2) as u32;
-    let war_an = RegGetValueW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), alt.as_ptr(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr() as *mut _, &mut cb) == 0;
-    if war_an {
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), alt.as_ptr());
-        autostart_setzen(true);
-    }
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        let _ = std::fs::remove_file(format!("{}\\Microsoft\\Windows\\Start Menu\\Programs\\Knips.lnk", appdata));
+// Vorgaenger hiessen "Knips" (bis 1.3) und "Knipsy" (0.1): deren Autostart-Werte und Startmenue-Verknuepfungen
+// entfernen; war dort Autostart an, wird er fuer EazyShot uebernommen
+unsafe fn alte_eintraege_weg() {
+    for name in ["Knips", "Knipsy"] {
+        let alt = wide(name);
+        let mut buf = [0u16; 1024];
+        let mut cb = (buf.len() * 2) as u32;
+        let war_an = RegGetValueW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), alt.as_ptr(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr() as *mut _, &mut cb) == 0;
+        if war_an {
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), alt.as_ptr());
+            autostart_setzen(true);
+        }
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let _ = std::fs::remove_file(format!("{}\\Microsoft\\Windows\\Start Menu\\Programs\\{}.lnk", appdata, name));
+        }
     }
 }
 
@@ -350,7 +353,7 @@ unsafe fn autostart_setzen(an: bool) {
     }
 }
 
-// Verknuepfung %APPDATA%\Microsoft\Windows\Start Menu\Programs\Knipsy.lnk per IShellLinkW (COM-Vtable von Hand)
+// Verknuepfung %APPDATA%\Microsoft\Windows\Start Menu\Programs\EazyShot.lnk per IShellLinkW (COM-Vtable von Hand)
 unsafe fn vt(obj: *mut core::ffi::c_void, idx: usize) -> *const core::ffi::c_void {
     let tab = *(obj as *const *const *const core::ffi::c_void);
     *tab.add(idx)
@@ -361,7 +364,7 @@ unsafe fn startmenue_verknuepfung() {
         Ok(v) => v,
         Err(_) => return,
     };
-    let lnk = format!("{}\\Microsoft\\Windows\\Start Menu\\Programs\\Knipsy.lnk", appdata);
+    let lnk = format!("{}\\Microsoft\\Windows\\Start Menu\\Programs\\EazyShot.lnk", appdata);
     let exe = exe_pfad();
     let ordner = exe.rsplit_once('\\').map(|x| x.0.to_string()).unwrap_or_default();
     let clsid_shelllink = windows_sys::core::GUID::from_u128(0x00021401_0000_0000_c000_000000000046);
@@ -403,8 +406,8 @@ unsafe extern "system" fn haupt_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         update::WM_UPDATE => {
             match wp {
                 update::BEREIT => update_einspielen(),
-                update::AKTUELL => sprechblase("Knipsy", &format!("Knipsy {} ist aktuell.", VERSION)),
-                _ => sprechblase("Knipsy - Update", &update::FEHLERTEXT.lock().unwrap().clone()),
+                update::AKTUELL => sprechblase("EazyShot", &format!("EazyShot {} ist aktuell.", VERSION)),
+                _ => sprechblase("EazyShot - Update", &update::FEHLERTEXT.lock().unwrap().clone()),
             }
             0
         }
@@ -416,7 +419,7 @@ unsafe extern "system" fn haupt_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_TIMER => {
             if tasten_holen() && a.taste2 {
                 KillTimer(h, 1);
-                sprechblase("Knipsy", "Druck-Taste ist jetzt frei und gehoert Knipsy.");
+                sprechblase("EazyShot", "Druck-Taste ist jetzt frei und gehoert EazyShot.");
             }
             0
         }
@@ -498,8 +501,8 @@ unsafe fn aufnahme_starten() {
 
     a.overlay = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-        wide("KnipsOverlay").as_ptr(),
-        wide("Knipsy").as_ptr(),
+        wide("EazyShotOverlay").as_ptr(),
+        wide("EazyShot").as_ptr(),
         WS_POPUP,
         a.vx, a.vy, a.vw, a.vh,
         null_mut(), null_mut(), a.hinst, null(),
@@ -835,8 +838,8 @@ unsafe fn meldung(text: &str, arbeit: RECT, scale: f32) {
     let rand = (16.0 * scale) as i32;
     a.toast = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-        wide("KnipsToast").as_ptr(),
-        wide("Knipsy").as_ptr(),
+        wide("EazyShotToast").as_ptr(),
+        wide("EazyShot").as_ptr(),
         WS_POPUP,
         arbeit.right - tw - rand,
         arbeit.bottom - th - rand,

@@ -1,10 +1,11 @@
 # Erzeuge-Beispielbilder.ps1 - Beispielbilder fuer die README (assets\auswahl.png, assets\meldung.png)
-# Version: 1.0 (02.12.2026 14:00)
+# Version: 1.1 (07.12.2026 08:38)
 # Changelog:
+# 07.12.2026 08:38 - umbenannt in EazyShot (Prozess eazyshot, Fensterklassen EazyShotOverlay/EazyShotToast)
 # 02.12.2026 14:00 - angelegt
 #
 # Zeigt ein neutrales Demo-Fenster, startet die Aufnahme per Druck-Taste, zieht einen Bereich auf und
-# fotografiert NUR das Demo-Fenster (keine privaten Bildschirminhalte). Knipsy muss laufen.
+# fotografiert NUR das Demo-Fenster (keine privaten Bildschirminhalte). EazyShot muss laufen.
 # Maus und Tastatur werden simuliert - waehrenddessen nichts anfassen. Klicks nur, wenn das Overlay vorne ist.
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @"
@@ -21,11 +22,11 @@ public static class D {
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
 }
 "@
-Write-Host "Erzeuge-Beispielbilder Version 1.0"
+Write-Host "Erzeuge-Beispielbilder Version 1.1"
 [D]::SetProcessDPIAware() | Out-Null
 $ziel = Join-Path (Split-Path $PSScriptRoot -Parent) "assets"
 New-Item -ItemType Directory -Force $ziel | Out-Null
-if (-not (Get-Process knipsy -ErrorAction SilentlyContinue)) { throw "knipsy.exe laeuft nicht" }
+if (-not (Get-Process eazyshot -ErrorAction SilentlyContinue)) { throw "eazyshot.exe laeuft nicht" }
 
 function Warte([int]$ms) { $ende = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $ende) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 15 } }
 function Foto($x, $y, $w, $h, $datei) {
@@ -74,14 +75,14 @@ $form.Show(); $form.Activate(); Warte 600
 [D]::keybd_event(0x2C, 0, 0, [UIntPtr]::Zero); [D]::keybd_event(0x2C, 0, 2, [UIntPtr]::Zero)
 Warte 800
 $sb = New-Object System.Text.StringBuilder 64; [D]::GetClassName([D]::GetForegroundWindow(), $sb, 64) | Out-Null
-if ($sb.ToString() -ne "KnipsOverlay") { $form.Close(); throw "Overlay nicht vorne ('$($sb.ToString())') - keine Klicks gesendet" }
+if ($sb.ToString() -ne "EazyShotOverlay") { $form.Close(); throw "Overlay nicht vorne ('$($sb.ToString())') - keine Klicks gesendet" }
 [D]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
 for ($i = 1; $i -le 12; $i++) { [D]::SetCursorPos($fx + 200 + 25 * $i, $fy + 150 + 14 * $i) | Out-Null; Warte 30 }
 Warte 400
 Foto $fx $fy $W $H (Join-Path $ziel "auswahl.png")
 [D]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
 Warte 500
-$t = [IntPtr]::Zero; for ($k = 0; $k -lt 20 -and $t -eq [IntPtr]::Zero; $k++) { $t = [D]::FindWindow("KnipsToast", [NullString]::Value); if ($t -eq [IntPtr]::Zero) { Warte 100 } }
+$t = [IntPtr]::Zero; for ($k = 0; $k -lt 20 -and $t -eq [IntPtr]::Zero; $k++) { $t = [D]::FindWindow("EazyShotToast", [NullString]::Value); if ($t -eq [IntPtr]::Zero) { Warte 100 } }
 if ($t -ne [IntPtr]::Zero) {
     $r = New-Object D+R; [D]::GetWindowRect($t, [ref]$r) | Out-Null
     Foto $r.L $r.T ($r.Ri - $r.L) ($r.B - $r.T) (Join-Path $ziel "meldung.png")

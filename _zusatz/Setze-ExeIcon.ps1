@@ -1,13 +1,14 @@
-# Setze-ExeIcon.ps1 - schreibt knipsy.ico als Programm-Icon in die fertige knipsy.exe (Explorer-Symbol)
-# Version: 1.1 (02.12.2026 13:50)
+# Setze-ExeIcon.ps1 - schreibt eazyshot.ico als Programm-Icon in die fertige eazyshot.exe (Explorer-Symbol)
+# Version: 1.2 (07.12.2026 08:38)
 # Changelog:
+# 07.12.2026 08:38 - umbenannt in EazyShot (eazyshot.exe, eazyshot.ico, Repo ChrisK79/eazyshot)
 # 02.12.2026 13:50 - umbenannt in Knipsy (knipsy.exe, knipsy.ico, Repo ChrisK79/knipsy)
 # 02.12.2026 13:24 - angelegt (noetig, weil die GNU-Toolchain kein windres mitbringt)
 param(
-    [string]$Exe = (Join-Path (Split-Path $PSScriptRoot -Parent) "target\release\knipsy.exe"),
-    [string]$Ico = (Join-Path (Split-Path $PSScriptRoot -Parent) "knipsy.ico")
+    [string]$Exe = (Join-Path (Split-Path $PSScriptRoot -Parent) "target\release\eazyshot.exe"),
+    [string]$Ico = (Join-Path (Split-Path $PSScriptRoot -Parent) "eazyshot.ico")
 )
-Write-Host "Setze-ExeIcon Version 1.1"
+Write-Host "Setze-ExeIcon Version 1.2"
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
