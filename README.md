@@ -4,13 +4,13 @@
 
 **Windows** `eazyshot.exe` – one file, no installation, about 400 KB.
 
-A tiny screenshot tool: press **Print Screen**, drag a region with the magnifier, and the image is in your clipboard. Every screenshot also opens its own small window to copy it again or save it as PNG. No editor, no settings.
+A tiny screenshot tool: press **Print Screen**, drag a region with the magnifier, and the image is in your clipboard – a short notice fades in and out in the middle of the screen. Every screenshot also opens its own small window to copy it again or save it as PNG. No editor, no settings.
 
 *Formerly Knipsy. Version 0.1 updates itself to EazyShot; old autostart and Start menu entries are replaced automatically.*
 
 | Select a region with the magnifier | One window per screenshot (already in the clipboard) |
 |---|---|
-| ![Region selection with magnifier](assets/auswahl.png) | ![Screenshot window with copy, save, always on top](assets/fenster.png) |
+| ![Region selection with magnifier](assets/auswahl.png) | ![Screenshot window with copy, save and pin icons](assets/fenster.png) |
 
 ## Download and start
 
@@ -28,11 +28,11 @@ Windows 10/11, no admin rights needed. Use at your own risk.
 | Select region | drag with the left mouse button, release = copied to clipboard |
 | Move 1 pixel | arrow keys |
 | Cancel | **Esc** or right-click |
-| Screenshot window | **Kopieren** / **Ctrl+C** = to the clipboard again, **Speichern** / **Ctrl+S** = PNG file, **Immer oben** = always on top, **Esc** = close |
+| Screenshot window | small icons bottom right: **copy** (**Ctrl+C**) = to the clipboard again, **save** (**Ctrl+S**) = PNG file, **pin** = always on top; **Esc** = close. Hover an icon to see what it does. |
 | Menu | right-click the tray icon: capture, *Start with Windows*, check for updates, exit |
 
 - The screen freezes and darkens, a round 6× magnifier follows the cursor (coordinates, or the selection size while dragging).
-- After release the image is in the clipboard and a new window opens right where you captured it (one window per screenshot, so older shots stay at hand). The window can be resized; large images are scaled down to fit.
+- After release the image is in the clipboard, a short notice with the icon fades in and out in the middle of the screen (click-through), and a new window opens right where you captured it (one window per screenshot, so older shots stay at hand). The window can be resized; large images are scaled down to fit.
 - All monitors, per-monitor DPI.
 - *Start with Windows* is a checkbox in the tray menu (per user, `HKCU\...\Run`). A Start menu entry *EazyShot* is created on first start.
 - **Auto-update:** EazyShot checks this repository's latest release 60 s after start and once a day. A newer `eazyshot.exe` is downloaded, checked against GitHub's SHA-256 digest, swapped in and restarted.
@@ -45,7 +45,7 @@ Note: the user interface is in German.
 
 [**eazyshot.exe herunterladen**](https://github.com/ChrisK79/eazyshot/releases/latest/download/eazyshot.exe) – eine Datei, keine Installation.
 
-Kleines Screenshot-Tool für Windows: **Druck** drücken, Bereich mit Lupe aufziehen, beim Loslassen liegt das Bild in der Zwischenablage und ein eigenes Fenster mit dem Bild geht auf (je Screenshot ein Fenster): *Kopieren* bzw. Strg+C legt es erneut in die Zwischenablage, *Speichern* bzw. Strg+S als PNG, *Immer oben* hält das Fenster vorne, Esc schließt. Beim Aufziehen bricht Esc ab, Pfeiltasten verschieben um 1 Pixel. Rechtsklick aufs Symbol im Infobereich: Haken *Mit Windows starten*, *Nach Update suchen*, *Beenden*. Updates kommen automatisch aus diesem Repository.
+Kleines Screenshot-Tool für Windows: **Druck** drücken, Bereich mit Lupe aufziehen, beim Loslassen liegt das Bild in der Zwischenablage und ein eigenes Fenster mit dem Bild geht auf (je Screenshot ein Fenster): kleine Symbole unten rechts: Kopieren (Strg+C) legt es erneut in die Zwischenablage, Speichern (Strg+S) als PNG, Pin hält das Fenster immer oben, Esc schließt. In der Bildschirmmitte blendet kurz „Screenshot in der Zwischenablage“ ein und aus. Beim Aufziehen bricht Esc ab, Pfeiltasten verschieben um 1 Pixel. Rechtsklick aufs Symbol im Infobereich: Haken *Mit Windows starten*, *Nach Update suchen*, *Beenden*. Updates kommen automatisch aus diesem Repository.
 
 ## Build
 

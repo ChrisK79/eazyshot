@@ -1,6 +1,7 @@
 // EazyShot - Bildschirmbereich mit Lupe auswaehlen und direkt in die Zwischenablage kopieren
-// Version: 0.3 (07.12.2026 09:19)
+// Version: 0.4 (07.12.2026 09:31)
 // Changelog:
+// 07.12.2026 09:31 - Bildfenster: Leiste unten, kleine Symbol-Knoepfe rechts (Kopieren, Speichern, Pin = immer oben), Erklaerung links bei Maus darueber; Einblendung Bildschirmmitte mit Icon (ein-/ausblenden, klickt durch)
 // 07.12.2026 09:19 - je Screenshot ein eigenes Fenster (bild.rs): Leiste oben Kopieren / Speichern (PNG) / Immer oben, Strg+C, Strg+S, Esc; Meldung unten rechts entfaellt; neues Icon "Zack-Blitz"
 // 07.12.2026 08:38 - umbenannt in EazyShot (eazyshot.exe, Tray, Startmenue EazyShot.lnk, Autostart-Wert EazyShot, Repo ChrisK79/eazyshot); alte Knips- und Knipsy-Eintraege werden beim Start entfernt
 // 02.12.2026 13:53 - erste oeffentliche Fassung auf GitHub, neu nummeriert auf 0.1 (intern vorher 1.0 bis 1.4)
@@ -35,7 +36,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 mod bild;
 mod update;
 
-pub const VERSION: &str = "0.3";
+pub const VERSION: &str = "0.4";
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_WERT: &str = "EazyShot";
 const ICO: &[u8] = include_bytes!("../eazyshot.ico");
@@ -137,6 +138,7 @@ fn main() {
         klasse("EazyShotHaupt", Some(haupt_proc), null_mut(), a.icon_gross);
         klasse("EazyShotOverlay", Some(overlay_proc), LoadCursorW(null_mut(), IDC_CROSS), a.icon_gross);
         klasse(bild::KLASSE, Some(bild::bild_proc), LoadCursorW(null_mut(), IDC_ARROW), a.icon_gross);
+        klasse(bild::KLASSE_EIN, Some(bild::ein_proc), LoadCursorW(null_mut(), IDC_ARROW), a.icon_gross);
 
         a.haupt = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -155,6 +157,24 @@ fn main() {
         update::starten(a.haupt as usize);
         if nach_update {
             sprechblase("EazyShot", &format!("Aktualisiert auf Version {}.", VERSION));
+        }
+        // --vorschau: Bildfenster + Einblendung mit erzeugtem Beispielbild (ohne Aufnahme, ohne Zwischenablage)
+        if std::env::args().any(|x| x == "--vorschau") {
+            let (bw, bh) = (360i32, 200i32);
+            let mut pix = vec![255u8; (bw * bh * 4) as usize];
+            for y in 0..bh {
+                for x in 0..bw {
+                    let i = ((y * bw + x) * 4) as usize;
+                    pix[i] = (0xB7 - (y * 40 / bh)) as u8;
+                    pix[i + 1] = (0x4A + (x * 60 / bw)) as u8;
+                    pix[i + 2] = (0x53 + (x * 80 / bw)) as u8;
+                }
+            }
+            let mut arbeit: RECT = zeroed();
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut arbeit as *mut RECT as *mut _, 0);
+            let scale = GetDpiForSystem() as f32 / 96.0;
+            bild::oeffnen(pix, bw, bh, arbeit.left + 200, arbeit.top + 150, arbeit, scale, true);
+            bild::einblenden(bw, bh, true, arbeit, scale);
         }
 
         if !tasten_holen() {
@@ -784,6 +804,7 @@ unsafe extern "system" fn overlay_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     let (sx, sy) = (a.vx + r.left, a.vy + r.top);
                     aufnahme_ende();
                     bild::oeffnen(pix, w, hh, sx, sy, arbeit, scale, ok);
+                    bild::einblenden(w, hh, ok, arbeit, scale);
                 } else {
                     a.zieht = false;
                     InvalidateRect(h, null(), 0);

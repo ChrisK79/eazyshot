@@ -1,4 +1,5 @@
-// bild.rs - eigenes Fenster je Screenshot: Leiste oben (Kopieren, Speichern, Immer oben), darunter das Bild
+// bild.rs - eigenes Fenster je Screenshot: oben das Bild, unten eine schmale Leiste (links Groesse bzw. Hinweis,
+// rechts kleine Symbol-Knoepfe Kopieren / Speichern / Pin = immer oben). Dazu die Einblendung in der Bildschirmmitte.
 // Strg+C = nochmal in die Zwischenablage, Strg+S = als PNG speichern, Esc = Fenster schliessen.
 // Das Fenster sitzt beim Oeffnen so, dass das Bild genau an der aufgenommenen Stelle liegt.
 
@@ -18,11 +19,22 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use crate::{app, in_zwischenablage, rgb, schrift, wide};
 
 pub const KLASSE: &str = "EazyShotBild";
-const LEISTE: f32 = 44.0; // Hoehe der Leiste (bei 100 %)
+pub const KLASSE_EIN: &str = "EazyShotEinblendung";
+const LEISTE: f32 = 36.0; // Hoehe der Leiste unten (bei 100 %)
 const RAND: f32 = 8.0; // Abstand Bild zum Fensterrand
-const MIN_BREITE: f32 = 440.0; // Leiste samt Groessenangabe muss ganz sichtbar sein
+const MIN_BREITE: f32 = 340.0;
+const KNOPF_B: f32 = 30.0;
+const KNOPF_H: f32 = 26.0;
 
-// Hinweis-Zustand des Kopieren-Knopfs
+// Symbole aus der Windows-Schrift "Segoe MDL2 Assets" (Windows 10 und 11)
+const SYM_KOPIEREN: &str = "\u{E8C8}";
+const SYM_SPEICHERN: &str = "\u{E74E}";
+const SYM_PIN: &str = "\u{E840}"; // Pinned
+const SYM_PIN_AN: &str = "\u{E842}"; // PinnedFill
+const SYM_HAKEN: &str = "\u{E73E}";
+const TIPPS: [&str; 3] = ["Kopieren (Strg+C)", "Als PNG speichern (Strg+S)", "Immer oben"];
+
+// Hinweis-Zustand (Haken auf dem Knopf, Text links)
 const H_KEIN: u8 = 0;
 const H_KOPIERT: u8 = 1;
 const H_GESPEICHERT: u8 = 2;
@@ -63,16 +75,16 @@ pub unsafe fn oeffnen(pix: Vec<u8>, w: i32, h: i32, sx: i32, sy: i32, arbeit: RE
         h,
         pix,
         oben: false,
-        hinweis: if kopiert { H_KOPIERT } else { H_FEHLER },
+        hinweis: if kopiert { H_KEIN } else { H_FEHLER },
         hover: -1,
         maus_drin: false,
     });
     let leiste = (LEISTE * scale) as i32;
     let rand = (RAND * scale) as i32;
     let stil = WS_OVERLAPPEDWINDOW;
-    // Client-Groesse: Bild 1:1, mindestens so breit wie die Leiste, hoechstens 90 % des Arbeitsbereichs
+    // Client-Groesse: Bild 1:1, mindestens MIN_BREITE, hoechstens 90 % des Arbeitsbereichs
     let mut cw = (w + 2 * rand).max((MIN_BREITE * scale) as i32);
-    let mut ch = h + leiste + 2 * rand;
+    let mut ch = h + leiste + rand;
     let mut rc = RECT { left: 0, top: 0, right: cw, bottom: ch };
     AdjustWindowRectEx(&mut rc, stil, 0, 0);
     let rahmen_w = (rc.right - rc.left) - cw;
@@ -83,9 +95,9 @@ pub unsafe fn oeffnen(pix: Vec<u8>, w: i32, h: i32, sx: i32, sy: i32, arbeit: RE
     ch = ch.min(max_h - rahmen_h);
     let fw = cw + rahmen_w;
     let fh = ch + rahmen_h;
-    // Bild an der aufgenommenen Stelle: Fenster um Rand, Leiste und Titelleiste nach links/oben versetzt
+    // Bild an der aufgenommenen Stelle: Fenster um Rand und Titelleiste nach links/oben versetzt
     let mut x = sx - rand + rc.left;
-    let mut y = sy - leiste - rand + rc.top;
+    let mut y = sy - rand + rc.top;
     x = x.max(arbeit.left).min(arbeit.right - fw);
     y = y.max(arbeit.top).min(arbeit.bottom - fh);
 
@@ -107,7 +119,6 @@ pub unsafe fn oeffnen(pix: Vec<u8>, w: i32, h: i32, sx: i32, sy: i32, arbeit: RE
     SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, a.icon_gross as isize);
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
-    SetTimer(hwnd, 1, 1600, None);
 }
 
 fn bild_von(h: HWND) -> Option<&'static mut Bild> {
@@ -115,28 +126,35 @@ fn bild_von(h: HWND) -> Option<&'static mut Bild> {
     if p.is_null() { None } else { Some(unsafe { &mut *p }) }
 }
 
-// Knoepfe in Client-Koordinaten: 0 Kopieren, 1 Speichern, 2 Immer oben
-fn knoepfe(s: f32) -> [RECT; 3] {
-    let y = (7.0 * s) as i32;
-    let hh = (30.0 * s) as i32;
-    let breiten = [118.0, 104.0, 112.0];
-    let mut x = (8.0 * s) as i32;
+// Knoepfe rechts in der Leiste unten: 0 Kopieren, 1 Speichern, 2 Pin
+fn knoepfe(s: f32, rc: &RECT) -> [RECT; 3] {
+    let bw = (KNOPF_B * s) as i32;
+    let bh = (KNOPF_H * s) as i32;
+    let abst = (4.0 * s) as i32;
+    let leiste = (LEISTE * s) as i32;
+    let y = rc.bottom - leiste + (leiste - bh) / 2;
+    let mut x = rc.right - (8.0 * s) as i32 - 3 * bw - 2 * abst;
     let mut r = [RECT { left: 0, top: 0, right: 0, bottom: 0 }; 3];
     for i in 0..3 {
-        let bw = (breiten[i] * s) as i32;
-        r[i] = RECT { left: x, top: y, right: x + bw, bottom: y + hh };
-        x += bw + (6.0 * s) as i32;
+        r[i] = RECT { left: x, top: y, right: x + bw, bottom: y + bh };
+        x += bw + abst;
     }
     r
 }
 
-fn treffer(s: f32, x: i32, y: i32) -> i32 {
-    for (i, r) in knoepfe(s).iter().enumerate() {
+fn treffer(h: HWND, x: i32, y: i32) -> i32 {
+    let mut rc: RECT = unsafe { zeroed() };
+    unsafe { GetClientRect(h, &mut rc) };
+    for (i, r) in knoepfe(skal(h), &rc).iter().enumerate() {
         if x >= r.left && x < r.right && y >= r.top && y < r.bottom {
             return i as i32;
         }
     }
     -1
+}
+
+unsafe fn symbolschrift(px: i32) -> HFONT {
+    CreateFontW(-px, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, wide("Segoe MDL2 Assets").as_ptr())
 }
 
 unsafe fn zeichne(h: HWND, dc: HDC, b: &Bild) {
@@ -146,88 +164,86 @@ unsafe fn zeichne(h: HWND, dc: HDC, b: &Bild) {
     let leiste = (LEISTE * s) as i32;
     let rand = (RAND * s) as i32;
 
-    // Hintergrund Bildbereich + Leiste
-    let bg = CreateSolidBrush(rgb(0xE9, 0xE8, 0xE4));
+    // Hintergrund: Bildbereich und Leiste in einem ruhigen Grau, feine Linie ueber der Leiste
+    let bg = CreateSolidBrush(rgb(0xF3, 0xF2, 0xEF));
     FillRect(dc, &rc, bg);
     DeleteObject(bg);
-    let lb = CreateSolidBrush(rgb(0xFB, 0xFB, 0xFA));
-    let lr = RECT { left: 0, top: 0, right: rc.right, bottom: leiste };
-    FillRect(dc, &lr, lb);
-    DeleteObject(lb);
-    let linie = CreateSolidBrush(rgb(0xD3, 0xD1, 0xC7));
-    let lz = RECT { left: 0, top: leiste - 1, right: rc.right, bottom: leiste };
-    FillRect(dc, &lz, linie);
-    DeleteObject(linie);
 
-    // Knoepfe
-    let f = schrift((13.0 * s) as i32, false);
-    let ff = schrift((13.0 * s) as i32, true);
+    // Knoepfe: nur Symbole, flach; Rahmen/Flaeche nur bei Maus darueber oder wenn aktiv
+    let k = knoepfe(s, &rc);
+    let sym = symbolschrift((15.0 * s) as i32);
     SetBkMode(dc, TRANSPARENT as _);
-    let k = knoepfe(s);
-    let haken = "\u{2713}";
     for i in 0..3 {
-        let (text, fuell, rahmen, schriftfarbe, fett) = match i {
-            0 => {
-                let t = match b.hinweis {
-                    H_KOPIERT => format!("{} Kopiert", haken),
-                    H_GESPEICHERT => format!("{} Gespeichert", haken),
-                    H_FEHLER => "Nochmal kopieren".to_string(),
-                    _ => "Kopieren".to_string(),
-                };
-                if b.hinweis == H_FEHLER {
-                    (t, rgb(0xFC, 0xEB, 0xEB), rgb(0xE2, 0x4B, 0x4A), rgb(0x79, 0x1F, 0x1F), true)
-                } else {
-                    let f = if b.hover == 0 { rgb(0xDB, 0xEB, 0xC6) } else { rgb(0xEA, 0xF3, 0xDE) };
-                    (t, f, rgb(0x97, 0xC4, 0x59), rgb(0x27, 0x50, 0x0A), true)
-                }
-            }
-            1 => {
-                let f = if b.hover == 1 { rgb(0xEE, 0xED, 0xE8) } else { rgb(0xFF, 0xFF, 0xFF) };
-                ("Speichern".to_string(), f, rgb(0xB4, 0xB2, 0xA9), rgb(0x2C, 0x2C, 0x2A), false)
-            }
-            _ => {
-                if b.oben {
-                    ("Immer oben".to_string(), rgb(0xEE, 0xED, 0xFE), rgb(0x7F, 0x77, 0xDD), rgb(0x3C, 0x34, 0x89), true)
-                } else {
-                    let f = if b.hover == 2 { rgb(0xEE, 0xED, 0xE8) } else { rgb(0xFF, 0xFF, 0xFF) };
-                    ("Immer oben".to_string(), f, rgb(0xB4, 0xB2, 0xA9), rgb(0x2C, 0x2C, 0x2A), false)
-                }
+        let aktiv_pin = i == 2 && b.oben;
+        let haken = (i == 0 && b.hinweis == H_KOPIERT) || (i == 1 && b.hinweis == H_GESPEICHERT);
+        let fehler = i == 0 && b.hinweis == H_FEHLER;
+        let (fuell, rahmen, farbe) = if fehler {
+            (Some(rgb(0xFC, 0xEB, 0xEB)), Some(rgb(0xE2, 0x4B, 0x4A)), rgb(0xA3, 0x2D, 0x2D))
+        } else if haken {
+            (Some(rgb(0xEA, 0xF3, 0xDE)), Some(rgb(0x97, 0xC4, 0x59)), rgb(0x3B, 0x6D, 0x11))
+        } else if aktiv_pin {
+            (Some(rgb(0xEE, 0xED, 0xFE)), Some(rgb(0x7F, 0x77, 0xDD)), rgb(0x3C, 0x34, 0x89))
+        } else if b.hover == i as i32 {
+            (Some(rgb(0xE4, 0xE2, 0xDC)), None, rgb(0x2C, 0x2C, 0x2A))
+        } else {
+            (None, None, rgb(0x44, 0x44, 0x41))
+        };
+        if let Some(f) = fuell {
+            let pinsel = CreateSolidBrush(f);
+            let stift = match rahmen {
+                Some(r) => CreatePen(PS_SOLID, 1, r),
+                None => CreatePen(PS_SOLID, 1, f),
+            };
+            let ap = SelectObject(dc, pinsel);
+            let ast = SelectObject(dc, stift);
+            let ecke = (8.0 * s) as i32;
+            RoundRect(dc, k[i].left, k[i].top, k[i].right, k[i].bottom, ecke, ecke);
+            SelectObject(dc, ap);
+            SelectObject(dc, ast);
+            DeleteObject(pinsel);
+            DeleteObject(stift);
+        }
+        let zeichen = if haken {
+            SYM_HAKEN
+        } else {
+            match i {
+                0 => SYM_KOPIEREN,
+                1 => SYM_SPEICHERN,
+                _ => if b.oben { SYM_PIN_AN } else { SYM_PIN },
             }
         };
-        let pinsel = CreateSolidBrush(fuell);
-        let stift = CreatePen(PS_SOLID, 1, rahmen);
-        let ap = SelectObject(dc, pinsel);
-        let ast = SelectObject(dc, stift);
-        let ecke = (10.0 * s) as i32;
-        RoundRect(dc, k[i].left, k[i].top, k[i].right, k[i].bottom, ecke, ecke);
-        SelectObject(dc, ap);
-        SelectObject(dc, ast);
-        DeleteObject(pinsel);
-        DeleteObject(stift);
-        let af = SelectObject(dc, if fett { ff } else { f });
-        SetTextColor(dc, schriftfarbe);
+        let af = SelectObject(dc, sym);
+        SetTextColor(dc, farbe);
         let mut tr = k[i];
-        DrawTextW(dc, wide(&text).as_ptr(), -1, &mut tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        DrawTextW(dc, wide(zeichen).as_ptr(), -1, &mut tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         SelectObject(dc, af);
     }
+    DeleteObject(sym);
 
-    // Groesse rechts in der Leiste
+    // links in der Leiste: Hinweis, Knopf-Erklaerung bei Maus darueber, sonst Groesse
+    let (text, farbe) = match b.hinweis {
+        H_KOPIERT => ("In der Zwischenablage".to_string(), rgb(0x3B, 0x6D, 0x11)),
+        H_GESPEICHERT => ("Gespeichert".to_string(), rgb(0x3B, 0x6D, 0x11)),
+        H_FEHLER => ("Zwischenablage war gesperrt - nochmal kopieren".to_string(), rgb(0xA3, 0x2D, 0x2D)),
+        _ if b.hover >= 0 => (TIPPS[b.hover as usize].to_string(), rgb(0x44, 0x44, 0x41)),
+        _ => (format!("{} x {}", b.w, b.h), rgb(0x88, 0x87, 0x80)),
+    };
+    let f = schrift((12.0 * s) as i32, false);
     let af = SelectObject(dc, f);
-    SetTextColor(dc, rgb(0x88, 0x87, 0x80));
-    let mut gr = RECT { left: k[2].right + (8.0 * s) as i32, top: 0, right: rc.right - (10.0 * s) as i32, bottom: leiste };
-    DrawTextW(dc, wide(&format!("{} x {}", b.w, b.h)).as_ptr(), -1, &mut gr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    SetTextColor(dc, farbe);
+    let mut gr = RECT { left: rand + (2.0 * s) as i32, top: rc.bottom - leiste, right: k[0].left - (6.0 * s) as i32, bottom: rc.bottom };
+    DrawTextW(dc, wide(&text).as_ptr(), -1, &mut gr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     SelectObject(dc, af);
     DeleteObject(f);
-    DeleteObject(ff);
 
     // Bild: 1:1, bei zu kleinem Fenster verkleinert (Seitenverhaeltnis bleibt)
     let aw = (rc.right - 2 * rand).max(1);
-    let ah = (rc.bottom - leiste - 2 * rand).max(1);
+    let ah = (rc.bottom - leiste - rand).max(1);
     let fak = (aw as f32 / b.w as f32).min(ah as f32 / b.h as f32).min(1.0);
     let dw = ((b.w as f32 * fak) as i32).max(1);
     let dh = ((b.h as f32 * fak) as i32).max(1);
-    let (bx, by) = (rand, leiste + rand);
-    let rahmen = CreateSolidBrush(rgb(0xB4, 0xB2, 0xA9));
+    let (bx, by) = (rand, rand);
+    let rahmen = CreateSolidBrush(rgb(0xD3, 0xD1, 0xC7));
     let rr = RECT { left: bx - 1, top: by - 1, right: bx + dw + 1, bottom: by + dh + 1 };
     FrameRect(dc, &rr, rahmen);
     DeleteObject(rahmen);
@@ -241,6 +257,7 @@ unsafe fn zeichne(h: HWND, dc: HDC, b: &Bild) {
     SetBrushOrgEx(dc, 0, 0, null_mut());
     StretchDIBits(dc, bx, by, dw, dh, 0, 0, b.w, b.h, b.pix.as_ptr() as *const _, &bi, DIB_RGB_COLORS, SRCCOPY);
 }
+
 
 unsafe fn kopieren(h: HWND, b: &mut Bild) {
     let ok = in_zwischenablage(h, &b.pix, b.w, b.h);
@@ -367,7 +384,7 @@ pub unsafe extern "system" fn bild_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 TrackMouseEvent(&mut tme);
                 b.maus_drin = true;
             }
-            let t = treffer(skal(h), px, py);
+            let t = treffer(h, px, py);
             if t != b.hover {
                 b.hover = t;
                 InvalidateRect(h, null(), 0);
@@ -386,14 +403,14 @@ pub unsafe extern "system" fn bild_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             let mut p: POINT = zeroed();
             GetCursorPos(&mut p);
             ScreenToClient(h, &mut p);
-            if (lp & 0xFFFF) as u32 == HTCLIENT && treffer(skal(h), p.x, p.y) >= 0 {
+            if (lp & 0xFFFF) as u32 == HTCLIENT && treffer(h, p.x, p.y) >= 0 {
                 SetCursor(LoadCursorW(null_mut(), IDC_HAND));
                 return 1;
             }
             DefWindowProcW(h, msg, wp, lp)
         }
         WM_LBUTTONUP => {
-            match treffer(skal(h), px, py) {
+            match treffer(h, px, py) {
                 0 => kopieren(h, b),
                 1 => speichern(h, b),
                 2 => {
@@ -448,6 +465,133 @@ pub unsafe extern "system" fn bild_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             if !p.is_null() {
                 drop(Box::from_raw(p));
             }
+            DefWindowProcW(h, msg, wp, lp)
+        }
+        _ => DefWindowProcW(h, msg, wp, lp),
+    }
+}
+
+// ---------- Einblendung in der Bildschirmmitte (ein-/ausblenden, klickt durch) ----------
+
+struct Ein {
+    zeile2: String,
+    ok: bool,
+    start: u64,
+    icon: HICON,
+}
+
+static mut EIN_HWND: HWND = null_mut();
+const EIN_REIN: u64 = 150; // ms einblenden
+const EIN_STEHT: u64 = 900; // ms stehen
+const EIN_RAUS: u64 = 400; // ms ausblenden
+const EIN_ALPHA: f32 = 240.0;
+
+/// Kurze Einblendung mittig im Arbeitsbereich: Icon + "Screenshot in der Zwischenablage" + Groesse
+pub unsafe fn einblenden(w: i32, h: i32, ok: bool, arbeit: RECT, scale: f32) {
+    let a = app();
+    let alt = EIN_HWND;
+    if !alt.is_null() {
+        DestroyWindow(alt);
+    }
+    let ew = (390.0 * scale) as i32;
+    let eh = (72.0 * scale) as i32;
+    let x = arbeit.left + ((arbeit.right - arbeit.left) - ew) / 2;
+    let y = arbeit.top + ((arbeit.bottom - arbeit.top) - eh) / 2;
+    let e = Box::new(Ein {
+        zeile2: if ok { format!("{} x {} Pixel", w, h) } else { "Im Fenster nochmal kopieren".to_string() },
+        ok,
+        start: windows_sys::Win32::System::SystemInformation::GetTickCount64(),
+        icon: crate::icon_aus_ico((40.0 * scale) as i32),
+    });
+    let hwnd = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        wide(KLASSE_EIN).as_ptr(),
+        wide("EazyShot").as_ptr(),
+        WS_POPUP,
+        x, y, ew, eh,
+        null_mut(), null_mut(), a.hinst,
+        Box::into_raw(e) as *const core::ffi::c_void,
+    );
+    if hwnd.is_null() {
+        return;
+    }
+    EIN_HWND = hwnd;
+    let ecke = (18.0 * scale) as i32;
+    SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, ew + 1, eh + 1, ecke, ecke), 0);
+    SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
+    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    SetTimer(hwnd, 1, 15, None);
+}
+
+pub unsafe extern "system" fn ein_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_NCCREATE {
+        let cs = lp as *const CREATESTRUCTW;
+        SetWindowLongPtrW(h, GWLP_USERDATA, (*cs).lpCreateParams as isize);
+        return DefWindowProcW(h, msg, wp, lp);
+    }
+    let p = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut Ein;
+    if p.is_null() {
+        return DefWindowProcW(h, msg, wp, lp);
+    }
+    let e = &mut *p;
+    match msg {
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = zeroed();
+            let dc = BeginPaint(h, &mut ps);
+            let s = skal(h);
+            let mut rc: RECT = zeroed();
+            GetClientRect(h, &mut rc);
+            let bg = CreateSolidBrush(rgb(0x2C, 0x2C, 0x2A));
+            FillRect(dc, &rc, bg);
+            DeleteObject(bg);
+            let ig = (40.0 * s) as i32;
+            let links = (16.0 * s) as i32;
+            DrawIconEx(dc, links, (rc.bottom - ig) / 2, e.icon, ig, ig, 0, null_mut(), DI_NORMAL);
+            SetBkMode(dc, TRANSPARENT as _);
+            let tx = links * 2 + ig - (4.0 * s) as i32;
+            let f1 = schrift((15.0 * s) as i32, true);
+            let af = SelectObject(dc, f1);
+            SetTextColor(dc, if e.ok { rgb(0xF1, 0xEF, 0xE8) } else { rgb(0xF7, 0xC1, 0xC1) });
+            let z1 = if e.ok { "Screenshot in der Zwischenablage" } else { "Zwischenablage war gesperrt" };
+            let mut r1 = RECT { left: tx, top: (14.0 * s) as i32, right: rc.right - links, bottom: rc.bottom / 2 + (2.0 * s) as i32 };
+            DrawTextW(dc, wide(z1).as_ptr(), -1, &mut r1, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+            let f2 = schrift((12.0 * s) as i32, false);
+            SelectObject(dc, f2);
+            SetTextColor(dc, rgb(0xB4, 0xB2, 0xA9));
+            let mut r2 = RECT { left: tx, top: rc.bottom / 2 + (3.0 * s) as i32, right: rc.right - links, bottom: rc.bottom };
+            DrawTextW(dc, wide(&e.zeile2).as_ptr(), -1, &mut r2, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+            SelectObject(dc, af);
+            DeleteObject(f1);
+            DeleteObject(f2);
+            EndPaint(h, &ps);
+            0
+        }
+        WM_TIMER => {
+            let t = windows_sys::Win32::System::SystemInformation::GetTickCount64().saturating_sub(e.start);
+            let alpha = if t < EIN_REIN {
+                EIN_ALPHA * t as f32 / EIN_REIN as f32
+            } else if t < EIN_REIN + EIN_STEHT {
+                EIN_ALPHA
+            } else if t < EIN_REIN + EIN_STEHT + EIN_RAUS {
+                EIN_ALPHA * (1.0 - (t - EIN_REIN - EIN_STEHT) as f32 / EIN_RAUS as f32)
+            } else {
+                DestroyWindow(h);
+                return 0;
+            };
+            SetLayeredWindowAttributes(h, 0, alpha as u8, LWA_ALPHA);
+            0
+        }
+        WM_NCHITTEST => HTTRANSPARENT as isize,
+        WM_DESTROY => {
+            if EIN_HWND == h {
+                EIN_HWND = null_mut();
+            }
+            0
+        }
+        WM_NCDESTROY => {
+            SetWindowLongPtrW(h, GWLP_USERDATA, 0);
+            let e = Box::from_raw(p);
+            DestroyIcon(e.icon);
             DefWindowProcW(h, msg, wp, lp)
         }
         _ => DefWindowProcW(h, msg, wp, lp),
