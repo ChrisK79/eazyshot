@@ -1,9 +1,8 @@
-// bild.rs - eigenes Fenster je Screenshot: oben das Bild, unten eine schmale Leiste.
+// bild.rs - eigenes Fenster je Screenshot: oben das Bild, unten die Leiste.
 // Breites Fenster: alles in einer Zeile - links Stift, Rechteck, Kreis, Text, X, Farben (+ eigene), Strichstaerke,
 // Rueckgaengig, Mitte Hinweis / Restzeiten; rechts Kopieren, Schnellspeichern, Speichern, Pin, Zahnrad.
-// Schmales Fenster (Variante B): links Stift, Rechteck, Kreis, Text, aktuelle Farbe, "..." (kleines Menue mit X,
-// Farben, eigener Farbe, Strichstaerke/Schriftgroesse, Rueckgaengig, Pin, Restzeiten); rechts Kopieren,
-// Schnellspeichern, Speichern, Zahnrad. Dazu die Einblendung in der Bildschirmmitte.
+// Schmales Fenster: zwei Zeilen - oben dieselben Malwerkzeuge, unten links Hinweis / Restzeiten, rechts Kopieren,
+// Schnellspeichern, Speichern, Pin, Zahnrad. Dazu die Einblendung in der Bildschirmmitte.
 // Strg+C = kopieren, Strg+S = speichern unter, Strg+Umschalt+S = schnell speichern, Strg+Z = rueckgaengig, Esc = schliessen.
 // Markierungen (auch Text) liegen in Bildkoordinaten; Kopieren/Speichern/Autospeichern rechnen sie ins Bild.
 
@@ -22,15 +21,14 @@ use crate::{app, einst, in_zwischenablage, rgb, schrift, wide};
 
 pub const KLASSE: &str = "EazyShotBild";
 pub const KLASSE_EIN: &str = "EazyShotEinblendung";
-pub const KLASSE_MENUE: &str = "EazyShotMenue";
-const LEISTE: f32 = 36.0; // Hoehe der Leiste unten (bei 100 %)
+const LEISTE: f32 = 36.0; // Hoehe der Leiste unten, eine Zeile (bei 100 %)
+const LEISTE2: f32 = 68.0; // Hoehe der Leiste mit zwei Zeilen
 const RAND: f32 = 8.0; // Abstand Bild zum Fensterrand
-const MIN_BREITE: f32 = 332.0; // Client-Breite der schmalen Leiste (Variante B)
+const MIN_BREITE: f32 = 384.0; // Client-Breite mindestens (zweizeilig: alle Malwerkzeuge in Zeile 1)
 const MITTE_BREIT: f32 = 210.0; // so viel Platz braucht die Mitte, damit alles in eine Zeile kommt (2 Restzeiten)
 const KNOPF_B: f32 = 30.0;
 const KNOPF_H: f32 = 26.0;
 const PUNKT_B: f32 = 20.0; // Platz je Farbpunkt
-const MENUE_B: f32 = 210.0; // Breite des "..."-Menues
 // Strichstaerken bei 100 % (Knopf in der Leiste wechselt reihum), Standard Index 1 = 3 px
 pub const DICKEN: [f32; 4] = [2.0, 3.0, 5.0, 8.0];
 const DICKE_NAMEN: [&str; 4] = ["d\u{fc}nn", "mittel", "dick", "sehr dick"];
@@ -46,10 +44,9 @@ const SYM_PIN_AN: &str = "\u{E842}"; // PinnedFill
 const SYM_HAKEN: &str = "\u{E73E}";
 const SYM_ZAHNRAD: &str = "\u{E713}";
 const SYM_RUECK: &str = "\u{E7A7}";
-const SYM_MEHR: &str = "\u{E712}";
 const SYM_PLUS: &str = "\u{E710}";
-// je Werkzeug-Art: Stift, Rechteck, Kreis, X, Text
-const SYM_WERKZEUG: [&str; 5] = ["\u{E70F}", "\u{E739}", "\u{EA3A}", "\u{E711}", "\u{E8D2}"];
+// je Werkzeug-Art: Stift, Rechteck, Kreis, X (Text = Buchstabe "A" in Segoe UI)
+const SYM_WERKZEUG: [&str; 5] = ["\u{E70F}", "\u{E739}", "\u{EA3A}", "\u{E711}", "A"];
 
 // Knopf-Nummern
 const K_KOPIEREN: usize = 0;
@@ -62,9 +59,7 @@ const K_FARBE: usize = 10; // 10..=13 feste Farben, 14 = eigene
 const K_PLUS: usize = 15;
 const K_DICKE: usize = 16;
 const K_RUECK: usize = 17;
-const K_MEHR: usize = 18;
-const K_AKT: usize = 19; // aktuelle Farbe (schmale Leiste)
-const ANZ: usize = 20;
+const ANZ: usize = 18;
 const K_X: i32 = ANZ as i32; // Restzeit-x: K_X + 0 Speichern, K_X + 1 Schliessen
 const TIPPS: [&str; ANZ] = [
     "Kopieren (Strg+C)",
@@ -85,8 +80,6 @@ const TIPPS: [&str; ANZ] = [
     "Eigene Farbe w\u{e4}hlen...",
     "Strichst\u{e4}rke",
     "R\u{fc}ckg\u{e4}ngig (Strg+Z)",
-    "Mehr: X, Farben, Strichst\u{e4}rke, R\u{fc}ckg\u{e4}ngig, Pin",
-    "Farbe w\u{e4}hlen",
 ];
 
 pub const FARBEN: [(u32, u32, u32); 4] = [(0xE2, 0x4B, 0x4A), (0xEF, 0x9F, 0x27), (0x37, 0x8A, 0xDD), (0x1D, 0x9E, 0x75)];
@@ -156,9 +149,6 @@ struct Bild {
     zu_ende: u64,      // GetTickCount64-Zeitpunkt fuers automatische Schliessen, 0 = aus
     vorschau: bool,
     dialog: bool, // Speichern- oder Farbdialog offen
-    menue: HWND,  // offenes "..."-Menue
-    menue_hover: i32,
-    gerade_zu: bool, // Menue wurde mit diesem Klick geschlossen (nicht gleich wieder oeffnen)
 }
 
 static mut LETZTER_ORDNER: Option<String> = None;
@@ -227,15 +217,12 @@ pub unsafe fn oeffnen(pix: Vec<u8>, w: i32, h: i32, sx: i32, sy: i32, arbeit: RE
         zu_ende: if e.auto_zu { GetTickCount64() + e.zu_min as u64 * 60_000 } else { 0 },
         vorschau: false,
         dialog: false,
-        menue: null_mut(),
-        menue_hover: -1,
-        gerade_zu: false,
     });
-    let leiste = (LEISTE * scale) as i32;
     let rand = (RAND * scale) as i32;
     let stil = WS_OVERLAPPEDWINDOW;
-    // Client-Groesse: Bild 1:1, mindestens die schmale Leiste, hoechstens 90 % des Arbeitsbereichs
+    // Client-Groesse: Bild 1:1, mindestens MIN_BREITE, hoechstens 90 % des Arbeitsbereichs; Leiste 1 oder 2 Zeilen
     let mut cw = (w + 2 * rand).max((MIN_BREITE * scale) as i32);
+    let leiste = leiste_h(scale, cw, &b);
     let mut ch = h + leiste + rand;
     let mut rc = RECT { left: 0, top: 0, right: cw, bottom: ch };
     AdjustWindowRectEx(&mut rc, stil, 0, 0);
@@ -326,13 +313,6 @@ pub unsafe fn als_vorschau(h: HWND, echt: bool, breit: bool) {
     }
 }
 
-/// fuer --menue: "..."-Menue sofort aufklappen (Foto der Vorschau)
-pub unsafe fn menue_zeigen(h: HWND) {
-    if let Some(b) = bild_von(h) {
-        menue_auf(h, b);
-    }
-}
-
 fn bild_von(h: HWND) -> Option<&'static mut Bild> {
     let p = unsafe { GetWindowLongPtrW(h, GWLP_USERDATA) } as *mut Bild;
     if p.is_null() { None } else { Some(unsafe { &mut *p }) }
@@ -385,40 +365,41 @@ fn lage(s: f32, rc: &RECT, b: &Bild) -> Lage {
     if mitte.right - mitte.left >= z(MITTE_BREIT) {
         return Lage { r, breit: true, mitte };
     }
-    // schmal: Stift, Rechteck, Kreis, Text, aktuelle Farbe, "..." | Kopieren, Schnell, Speichern, Zahnrad
-    let mut r: [Option<RECT>; ANZ] = [None; ANZ];
-    let mut x = z(RAND);
-    for art in [STIFT, RECHTECK, KREIS, TEXT] {
-        r[K_WERKZEUG + art as usize] = kn(x, bw);
-        x += bw + z(2.0);
+    // zwei Zeilen: oben dieselben Malwerkzeuge (Zeile 1 nach oben verschoben), unten Hinweis/Restzeiten + rechte Knoepfe
+    let hoch = z(LEISTE2) - leiste; // Zeile 2 liegt dort, wo die einzeilige Leiste laege
+    for k in r.iter_mut().flatten() {
+        k.top -= hoch;
+        k.bottom -= hoch;
     }
-    x += z(2.0);
-    r[K_AKT] = kn(x, pb);
-    x += pb + z(2.0);
-    r[K_MEHR] = kn(x, bw);
-    x += bw;
-    let abst = z(2.0);
-    let rechts = rc.right - z(8.0) - 4 * bw - 3 * abst;
-    let mut xr = rechts;
-    for i in [K_KOPIEREN, K_SCHNELL, K_SPEICHERN, K_EINST] {
-        r[i] = kn(xr, bw);
-        xr += bw + abst;
+    let y2 = rc.bottom - leiste + (leiste - bh) / 2;
+    for i in [K_KOPIEREN, K_SCHNELL, K_SPEICHERN, K_PIN, K_EINST] {
+        if let Some(k) = r[i].as_mut() {
+            k.top = y2;
+            k.bottom = y2 + bh;
+        }
     }
-    let mitte = RECT { left: x + z(8.0), top: rc.bottom - leiste, right: rechts - z(6.0), bottom: rc.bottom };
+    let mitte = RECT { left: z(RAND) + z(4.0), top: y2, right: rechts - z(6.0), bottom: y2 + bh };
     Lage { r, breit: false, mitte }
 }
 
-// Restzeiten in der breiten Leiste: je laufendem Ablauf (0 = Speichern, 1 = Schliessen) Text + kleines x
+// Hoehe der Leiste fuer eine Client-Breite: eine Zeile, wenn alles passt, sonst zwei
+fn leiste_h(s: f32, breite: i32, b: &Bild) -> i32 {
+    let rc = RECT { left: 0, top: 0, right: breite, bottom: 1000 };
+    if lage(s, &rc, b).breit { (LEISTE * s) as i32 } else { (LEISTE2 * s) as i32 }
+}
+
+// Restzeiten (Mitte der Leiste): je laufendem Ablauf (0 = Speichern, 1 = Schliessen) Text + kleines x
 fn zeit_knoepfe(s: f32, mitte: &RECT, b: &Bild) -> Vec<(usize, RECT, RECT)> {
     let mut x = mitte.left;
     let xb = (16.0 * s) as i32;
-    let tw = (80.0 * s) as i32;
+    // Textbreite 80 px, bei wenig Platz (zweizeilig, schmal) bis 70 px enger
+    let tw = ((mitte.right - mitte.left) / 2 - xb - (6.0 * s) as i32).clamp((70.0 * s) as i32, (80.0 * s) as i32);
     let ym = (mitte.top + mitte.bottom) / 2;
     let mut v = Vec::new();
     for (art, ende) in [(0usize, b.auto_ende), (1, b.zu_ende)] {
         if ende != 0 {
             v.push((art, RECT { left: x, top: mitte.top, right: x + tw, bottom: mitte.bottom }, RECT { left: x + tw, top: ym - xb / 2, right: x + tw + xb, bottom: ym + xb / 2 }));
-            x += tw + xb + (8.0 * s) as i32;
+            x += tw + xb + (6.0 * s) as i32;
         }
     }
     v
@@ -440,71 +421,7 @@ fn treffer(h: HWND, b: &Bild, x: i32, y: i32) -> i32 {
             }
         }
     }
-    if l.breit {
-        for (art, _, xr) in zeit_knoepfe(s, &l.mitte, b) {
-            if drin(&xr, x, y) {
-                return K_X + art as i32;
-            }
-        }
-    }
-    -1
-}
-
-// "..."-Menue: Zeile 1 X, Strichstaerke, Rueckgaengig, Pin; Zeile 2 Farben + "+"; dann Restzeiten; unten Erklaerung
-struct MLage {
-    w: i32,
-    h: i32,
-    r: [Option<RECT>; ANZ],
-    zeiten: Vec<(usize, RECT, RECT)>,
-    tipp: RECT,
-}
-
-fn menue_lage(s: f32, b: &Bild) -> MLage {
-    let z = |v: f32| (v * s) as i32;
-    let (bw, bh, pb) = (z(KNOPF_B), z(KNOPF_H), z(PUNKT_B));
-    let pad = z(8.0);
-    let w = z(MENUE_B);
-    let mut r: [Option<RECT>; ANZ] = [None; ANZ];
-    let mut y = pad;
-    let mut x = pad;
-    for i in [K_WERKZEUG + KREUZ as usize, K_DICKE, K_RUECK, K_PIN] {
-        r[i] = Some(RECT { left: x, top: y, right: x + bw, bottom: y + bh });
-        x += bw + z(4.0);
-    }
-    y += bh + z(4.0);
-    let mut x = pad;
-    for i in 0..farb_anzahl(b) {
-        r[K_FARBE + i] = Some(RECT { left: x, top: y, right: x + pb, bottom: y + bh });
-        x += pb + z(2.0);
-    }
-    r[K_PLUS] = Some(RECT { left: x, top: y, right: x + pb, bottom: y + bh });
-    y += bh + z(6.0);
-    let mut zeiten = Vec::new();
-    for (art, ende) in [(0usize, b.auto_ende), (1, b.zu_ende)] {
-        if ende != 0 {
-            let zh = z(22.0);
-            let xb = z(16.0);
-            let tr = RECT { left: pad + z(4.0), top: y, right: pad + z(110.0), bottom: y + zh };
-            let xr = RECT { left: tr.right + z(4.0), top: y + (zh - xb) / 2, right: tr.right + z(4.0) + xb, bottom: y + (zh + xb) / 2 };
-            zeiten.push((art, tr, xr));
-            y += zh;
-        }
-    }
-    let tipp = RECT { left: pad + z(4.0), top: y, right: w - pad, bottom: y + z(20.0) };
-    y += z(20.0) + pad / 2;
-    MLage { w, h: y, r, zeiten, tipp }
-}
-
-fn menue_treffer(s: f32, b: &Bild, x: i32, y: i32) -> i32 {
-    let ml = menue_lage(s, b);
-    for (i, r) in ml.r.iter().enumerate() {
-        if let Some(r) = r {
-            if drin(r, x, y) {
-                return i as i32;
-            }
-        }
-    }
-    for (art, _, xr) in ml.zeiten {
+    for (art, _, xr) in zeit_knoepfe(s, &l.mitte, b) {
         if drin(&xr, x, y) {
             return K_X + art as i32;
         }
@@ -532,7 +449,7 @@ unsafe fn gespeichert_titel(h: HWND, b: &mut Bild, pfad: &str) {
 
 // Lage des Bildes im Fenster: x, y, Breite, Hoehe, Faktor (1:1 oder verkleinert)
 fn bildlage(s: f32, rc: &RECT, b: &Bild) -> (i32, i32, i32, i32, f32) {
-    let leiste = (LEISTE * s) as i32;
+    let leiste = leiste_h(s, rc.right, b);
     let rand = (RAND * s) as i32;
     let aw = (rc.right - 2 * rand).max(1);
     let ah = (rc.bottom - leiste - rand).max(1);
@@ -710,11 +627,11 @@ fn restzeit(b: &Bild) -> Option<String> {
 
 // ein Knopf (Symbol, flach; Flaeche bei Maus darueber, aktiv, Haken oder Fehler). Farbpunkte malt GDI+.
 unsafe fn knopf_zeichnen(dc: HDC, s: f32, b: &Bild, i: usize, r: &RECT, hover: i32, sym: HFONT) {
-    if (K_FARBE..K_FARBE + 5).contains(&i) || i == K_AKT {
+    if (K_FARBE..K_FARBE + 5).contains(&i) {
         return;
     }
     let wz = (K_WERKZEUG..K_WERKZEUG + 5).contains(&i);
-    let aktiv = (i == K_PIN && b.oben) || (wz && b.werkzeug == (i - K_WERKZEUG) as i32) || (i == K_MEHR && !b.menue.is_null());
+    let aktiv = (i == K_PIN && b.oben) || (wz && b.werkzeug == (i - K_WERKZEUG) as i32);
     let haken = (i == K_KOPIEREN && b.hinweis == H_KOPIERT)
         || (i == K_SPEICHERN && b.hinweis == H_GESPEICHERT)
         || (i == K_SCHNELL && matches!(b.hinweis, H_SCHNELL_OK | H_AUTO_OK));
@@ -760,13 +677,18 @@ unsafe fn knopf_zeichnen(dc: HDC, s: f32, b: &Bild, i: usize, r: &RECT, hover: i
             K_EINST => SYM_ZAHNRAD,
             K_RUECK => SYM_RUECK,
             K_PLUS => SYM_PLUS,
-            K_MEHR => SYM_MEHR,
             _ => SYM_WERKZEUG[i - K_WERKZEUG],
         }
     };
-    let af = SelectObject(dc, sym);
+    // Text-Werkzeug: Buchstabe "A" in Segoe UI statt Symbolschrift
+    let text_a = !haken && i == K_WERKZEUG + TEXT as usize;
+    let fa = if text_a { schrift((17.0 * s) as i32, true) } else { null_mut() };
+    let af = SelectObject(dc, if text_a { fa } else { sym });
     DrawTextW(dc, wide(zeichen).as_ptr(), -1, &mut tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     SelectObject(dc, af);
+    if text_a {
+        DeleteObject(fa);
+    }
 }
 
 unsafe fn punkt(g: *mut GpGraphics, s: f32, r: &RECT, c: (u32, u32, u32), ring: Option<u32>) {
@@ -793,10 +715,6 @@ unsafe fn punkte_zeichnen(g: *mut GpGraphics, s: f32, b: &Bild, r: &[Option<RECT
             let ring = if i == b.farbe { Some(argb(c)) } else if hover == (K_FARBE + i) as i32 { Some(0xFFB4_B2A9) } else { None };
             punkt(g, s, &rr, c, ring);
         }
-    }
-    if let Some(rr) = r[K_AKT] {
-        let c = farbwert(b);
-        punkt(g, s, &rr, c, Some(if hover == K_AKT as i32 { 0xFFB4_B2A9 } else { argb(c) }));
     }
     if let Some(rr) = r[K_DICKE] {
         if !textmodus(b) {
@@ -835,7 +753,6 @@ unsafe fn zeichne(h: HWND, dc: HDC, b: &Bild) {
     let s = skal(h);
     let mut rc: RECT = zeroed();
     GetClientRect(h, &mut rc);
-    let leiste = (LEISTE * s) as i32;
 
     // Hintergrund: Bildbereich und Leiste in einem ruhigen Grau
     let bg = CreateSolidBrush(rgb(0xF3, 0xF2, 0xEF));
@@ -857,14 +774,10 @@ unsafe fn zeichne(h: HWND, dc: HDC, b: &Bild) {
         (Some(a), Some(z)) => Some((a.right + z.left) / 2),
         _ => None,
     };
-    let trenn = if l.breit {
-        vec![mitte_x(k[K_WERKZEUG + KREUZ as usize], k[K_FARBE]), mitte_x(k[K_PLUS], k[K_DICKE])]
-    } else {
-        vec![mitte_x(k[K_WERKZEUG + TEXT as usize], k[K_AKT])]
-    };
+    let trenn = [mitte_x(k[K_WERKZEUG + KREUZ as usize], k[K_FARBE]), mitte_x(k[K_PLUS], k[K_DICKE])];
     let linie = CreatePen(PS_SOLID, 1, rgb(0xD3, 0xD1, 0xC7));
     let al = SelectObject(dc, linie);
-    let ky = k[K_KOPIEREN].unwrap_or(rc);
+    let ky = k[K_DICKE].unwrap_or(rc); // Zeile der Malwerkzeuge
     for x in trenn.into_iter().flatten() {
         MoveToEx(dc, x, ky.top + (4.0 * s) as i32, null_mut());
         LineTo(dc, x, ky.bottom - (4.0 * s) as i32);
@@ -872,7 +785,7 @@ unsafe fn zeichne(h: HWND, dc: HDC, b: &Bild) {
     SelectObject(dc, al);
     DeleteObject(linie);
 
-    // Mitte der Leiste: Hinweis, Knopf-Erklaerung bei Maus darueber, Restzeiten (nur breit)
+    // Mitte der Leiste: Hinweis, Knopf-Erklaerung bei Maus darueber, Restzeiten
     let gruen = rgb(0x3B, 0x6D, 0x11);
     let rot = rgb(0xA3, 0x2D, 0x2D);
     let grau = rgb(0x44, 0x44, 0x41);
@@ -892,7 +805,7 @@ unsafe fn zeichne(h: HWND, dc: HDC, b: &Bild) {
         _ => (hover_tipp(b, b.hover), grau),
     };
     let mut gr = l.mitte;
-    let zk = if l.breit { zeit_knoepfe(s, &l.mitte, b) } else { Vec::new() };
+    let zk = zeit_knoepfe(s, &l.mitte, b);
     let zeigt_zeiten = !zk.is_empty() && (b.hinweis == H_KEIN && (b.hover < 0 || b.hover >= K_X) || text.is_empty());
     let f = schrift((12.0 * s) as i32, false);
     let af = SelectObject(dc, f);
@@ -920,7 +833,6 @@ unsafe fn zeichne(h: HWND, dc: HDC, b: &Bild) {
     }
     SelectObject(dc, af);
     DeleteObject(f);
-    let _ = leiste;
 
     // Bild: 1:1, bei zu kleinem Fenster verkleinert (Seitenverhaeltnis bleibt)
     let (bx, by, dw, dh, fak) = bildlage(s, &rc, b);
@@ -973,183 +885,6 @@ unsafe fn x_zeichnen(dc: HDC, s: f32, xr: &RECT, drauf: bool) {
     DeleteObject(xs);
 }
 
-// ---------- "..."-Menue (eigenes kleines Fenster ueber der Leiste, nimmt den Fokus nicht) ----------
-
-unsafe fn menue_auf(h: HWND, b: &mut Bild) {
-    if !b.menue.is_null() {
-        return;
-    }
-    let s = skal(h);
-    let ml = menue_lage(s, b);
-    let mut rc: RECT = zeroed();
-    GetClientRect(h, &mut rc);
-    let l = lage(s, &rc, b);
-    let anker = l.r[K_MEHR].or(l.r[K_AKT]).unwrap_or(RECT { left: 0, top: rc.bottom, right: 0, bottom: rc.bottom });
-    let mut p = POINT { x: anker.left, y: anker.top };
-    ClientToScreen(h, &mut p);
-    let mut q = POINT { x: anker.left, y: anker.bottom };
-    ClientToScreen(h, &mut q);
-    let mut mi: MONITORINFO = zeroed();
-    mi.cbSize = size_of::<MONITORINFO>() as u32;
-    GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi);
-    let a = mi.rcWork;
-    let mut x = p.x - (ml.w - (anker.right - anker.left)) / 2;
-    let mut y = p.y - (4.0 * s) as i32 - ml.h; // ueber dem Knopf
-    if y < a.top {
-        y = q.y + (4.0 * s) as i32; // kein Platz oben: darunter
-    }
-    x = x.min(a.right - ml.w).max(a.left);
-    y = y.min(a.bottom - ml.h).max(a.top);
-    let ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | if b.oben { WS_EX_TOPMOST } else { 0 };
-    let m = CreateWindowExW(ex, wide(KLASSE_MENUE).as_ptr(), wide("EazyShot").as_ptr(), WS_POPUP, x, y, ml.w, ml.h, h, null_mut(), app().hinst, null());
-    if m.is_null() {
-        return;
-    }
-    b.menue = m;
-    b.menue_hover = -1;
-    ShowWindow(m, SW_SHOWNOACTIVATE);
-    InvalidateRect(h, null(), 0);
-}
-
-unsafe fn menue_zu(h: HWND, b: &mut Bild) {
-    if !b.menue.is_null() {
-        let m = b.menue;
-        b.menue = null_mut();
-        DestroyWindow(m);
-        InvalidateRect(h, null(), 0);
-    }
-}
-
-// Inhalt geaendert: neu zeichnen; Hoehe anders (Restzeit weg, eigene Farbe dazu) -> neu aufklappen
-unsafe fn menue_anpassen(h: HWND, b: &mut Bild) {
-    if b.menue.is_null() {
-        return;
-    }
-    let ml = menue_lage(skal(h), b);
-    let mut wr: RECT = zeroed();
-    GetWindowRect(b.menue, &mut wr);
-    if wr.bottom - wr.top != ml.h {
-        menue_zu(h, b);
-        menue_auf(h, b);
-    } else {
-        InvalidateRect(b.menue, null(), 0);
-    }
-}
-
-unsafe fn menue_zeichnen(dc: HDC, s: f32, b: &Bild) {
-    let ml = menue_lage(s, b);
-    let rc = RECT { left: 0, top: 0, right: ml.w, bottom: ml.h };
-    let bg = CreateSolidBrush(rgb(0xFB, 0xFA, 0xF8));
-    FillRect(dc, &rc, bg);
-    DeleteObject(bg);
-    let rahmen = CreateSolidBrush(rgb(0xD3, 0xD1, 0xC7));
-    FrameRect(dc, &rc, rahmen);
-    DeleteObject(rahmen);
-    SetBkMode(dc, TRANSPARENT as _);
-    let sym = symbolschrift((15.0 * s) as i32);
-    for i in 0..ANZ {
-        if let Some(r) = ml.r[i] {
-            knopf_zeichnen(dc, s, b, i, &r, b.menue_hover, sym);
-        }
-    }
-    DeleteObject(sym);
-    let f = schrift((12.0 * s) as i32, false);
-    let af = SelectObject(dc, f);
-    let jetzt = GetTickCount64();
-    for (art, mut tr, xr) in ml.zeiten.iter().copied() {
-        let ende = if art == 0 { b.auto_ende } else { b.zu_ende };
-        let rest = ende.saturating_sub(jetzt) / 1000;
-        let t = format!("{} in {}:{:02}", if art == 0 { "speichert" } else { "schlie\u{df}t" }, rest / 60, rest % 60);
-        SetTextColor(dc, rgb(0x53, 0x4A, 0xB7));
-        DrawTextW(dc, wide(&t).as_ptr(), -1, &mut tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        x_zeichnen(dc, s, &xr, b.menue_hover == K_X + art as i32);
-    }
-    let f2 = schrift((11.0 * s) as i32, false);
-    SelectObject(dc, f2);
-    SetTextColor(dc, rgb(0x88, 0x87, 0x80));
-    let mut tr = ml.tipp;
-    let t = hover_tipp(b, b.menue_hover);
-    DrawTextW(dc, wide(&t).as_ptr(), -1, &mut tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    SelectObject(dc, af);
-    DeleteObject(f);
-    DeleteObject(f2);
-    if gdip_an() {
-        let mut g: *mut GpGraphics = null_mut();
-        if GdipCreateFromHDC(dc, &mut g) == 0 && !g.is_null() {
-            GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
-            GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
-            punkte_zeichnen(g, s, b, &ml.r, b.menue_hover);
-            GdipDeleteGraphics(g);
-        }
-    }
-}
-
-pub unsafe extern "system" fn menue_proc(m: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let h = GetWindow(m, GW_OWNER);
-    let b = match bild_von(h) {
-        Some(b) if b.menue == m => b,
-        _ => return DefWindowProcW(m, msg, wp, lp),
-    };
-    let s = skal(h);
-    let px = (lp & 0xFFFF) as i16 as i32;
-    let py = ((lp >> 16) & 0xFFFF) as i16 as i32;
-    match msg {
-        WM_MOUSEACTIVATE => MA_NOACTIVATE as isize,
-        WM_ERASEBKGND => 1,
-        WM_PAINT => {
-            let mut ps: PAINTSTRUCT = zeroed();
-            let dc = BeginPaint(m, &mut ps);
-            let mut rc: RECT = zeroed();
-            GetClientRect(m, &mut rc);
-            let mdc = CreateCompatibleDC(dc);
-            let mbmp = CreateCompatibleBitmap(dc, rc.right.max(1), rc.bottom.max(1));
-            let alt = SelectObject(mdc, mbmp);
-            menue_zeichnen(mdc, s, b);
-            BitBlt(dc, 0, 0, rc.right, rc.bottom, mdc, 0, 0, SRCCOPY);
-            SelectObject(mdc, alt);
-            DeleteObject(mbmp);
-            DeleteDC(mdc);
-            EndPaint(m, &ps);
-            0
-        }
-        WM_MOUSEMOVE => {
-            let mut tme: TRACKMOUSEEVENT = zeroed();
-            tme.cbSize = size_of::<TRACKMOUSEEVENT>() as u32;
-            tme.dwFlags = TME_LEAVE;
-            tme.hwndTrack = m;
-            TrackMouseEvent(&mut tme);
-            let t = menue_treffer(s, b, px, py);
-            if t != b.menue_hover {
-                b.menue_hover = t;
-                InvalidateRect(m, null(), 0);
-            }
-            0
-        }
-        windows_sys::Win32::UI::Controls::WM_MOUSELEAVE => {
-            if b.menue_hover != -1 {
-                b.menue_hover = -1;
-                InvalidateRect(m, null(), 0);
-            }
-            0
-        }
-        WM_SETCURSOR => {
-            let mut p: POINT = zeroed();
-            GetCursorPos(&mut p);
-            ScreenToClient(m, &mut p);
-            SetCursor(LoadCursorW(null_mut(), if menue_treffer(s, b, p.x, p.y) >= 0 { IDC_HAND } else { IDC_ARROW }));
-            1
-        }
-        WM_LBUTTONUP => {
-            let t = menue_treffer(s, b, px, py);
-            if t >= 0 {
-                aktion(h, b, t);
-            }
-            0
-        }
-        _ => DefWindowProcW(m, msg, wp, lp),
-    }
-}
-
 // ---------- Aktionen ----------
 
 unsafe fn hinweis(h: HWND, b: &mut Bild, was: u8, ms: u32) {
@@ -1165,14 +900,12 @@ unsafe fn aktion(h: HWND, b: &mut Bild, t: i32) {
         b.auto_an = false; // auch beim Schliessen nicht mehr speichern
         titel_setzen(h, b);
         hinweis(h, b, H_ABBR_SPEICHERN, 2500);
-        menue_anpassen(h, b);
         return;
     }
     if t == K_X + 1 {
         b.zu_ende = 0;
         titel_setzen(h, b);
         hinweis(h, b, H_ABBR_ZU, 2500);
-        menue_anpassen(h, b);
         return;
     }
     if t < 0 || t as usize >= ANZ {
@@ -1186,12 +919,8 @@ unsafe fn aktion(h: HWND, b: &mut Bild, t: i32) {
         K_PIN => {
             b.oben = !b.oben;
             SetWindowPos(h, if b.oben { HWND_TOPMOST } else { HWND_NOTOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            if !b.menue.is_null() {
-                SetWindowPos(b.menue, if b.oben { HWND_TOPMOST } else { HWND_NOTOPMOST }, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
         }
         K_EINST => {
-            menue_zu(h, b);
             einst::oeffnen();
         }
         _ if (K_WERKZEUG..K_WERKZEUG + 5).contains(&i) => {
@@ -1199,7 +928,6 @@ unsafe fn aktion(h: HWND, b: &mut Bild, t: i32) {
             let w = (i - K_WERKZEUG) as i32;
             b.werkzeug = if b.werkzeug == w { -1 } else { w };
             if w == KREUZ as i32 {
-                menue_zu(h, b);
             }
         }
         _ if (K_FARBE..K_FARBE + 5).contains(&i) => {
@@ -1208,10 +936,8 @@ unsafe fn aktion(h: HWND, b: &mut Bild, t: i32) {
             if let (true, Some(n)) = (b.tippt, b.neu.as_mut()) {
                 n.farbe = c;
             }
-            menue_zu(h, b);
         }
         K_PLUS => {
-            menue_zu(h, b);
             eigene_farbe(h, b);
         }
         K_DICKE => {
@@ -1224,18 +950,9 @@ unsafe fn aktion(h: HWND, b: &mut Bild, t: i32) {
             }
         }
         K_RUECK => rueckgaengig(h, b),
-        K_MEHR | K_AKT => {
-            if !b.gerade_zu {
-                menue_auf(h, b);
-            }
-        }
         _ => {}
     }
-    b.gerade_zu = false;
     InvalidateRect(h, null(), 0);
-    if !b.menue.is_null() {
-        InvalidateRect(b.menue, null(), 0);
-    }
 }
 
 // Schriftgroesse geaendert (Knopf oder Mausrad): merken, beim Tippen sofort anwenden
@@ -1526,11 +1243,6 @@ pub unsafe extern "system" fn bild_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             0
         }
         WM_LBUTTONDOWN => {
-            b.gerade_zu = false;
-            if !b.menue.is_null() {
-                menue_zu(h, b);
-                b.gerade_zu = true;
-            }
             if treffer(h, b, px, py) < 0 {
                 if b.tippt {
                     text_fertig(h, b); // Klick daneben = fertig
@@ -1618,7 +1330,6 @@ pub unsafe extern "system" fn bild_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             if t >= 0 {
                 aktion(h, b, t);
             }
-            b.gerade_zu = false;
             0
         }
         WM_CAPTURECHANGED => {
@@ -1670,9 +1381,7 @@ pub unsafe extern "system" fn bild_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             let umsch = GetKeyState(VK_SHIFT as i32) < 0;
             match wp as u16 {
                 VK_ESCAPE => {
-                    if !b.menue.is_null() {
-                        menue_zu(h, b);
-                    } else if b.tippt {
+                    if b.tippt {
                         text_fertig(h, b);
                     } else if b.neu.is_some() {
                         b.neu = None;
@@ -1690,16 +1399,6 @@ pub unsafe extern "system" fn bild_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             }
             0
         }
-        WM_ACTIVATE => {
-            if (wp & 0xFFFF) as u32 == WA_INACTIVE && !b.vorschau {
-                menue_zu(h, b);
-            }
-            DefWindowProcW(h, msg, wp, lp)
-        }
-        WM_MOVE => {
-            menue_zu(h, b);
-            DefWindowProcW(h, msg, wp, lp)
-        }
         WM_TIMER => {
             if wp == T_AUTO {
                 // nicht waehrend Speichern-/Farbdialog oder Malen - eine Sekunde spaeter nochmal; Tippen wird abgeschlossen
@@ -1711,25 +1410,20 @@ pub unsafe extern "system" fn bild_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 if !b.dialog && !zieht(b) {
                     if b.auto_ende != 0 && jetzt >= b.auto_ende {
                         auto_speichern(h, b);
-                        menue_anpassen(h, b);
                     }
                     if b.zu_ende != 0 && jetzt >= b.zu_ende {
                         if auto_schliessen(h, b) {
                             return 0; // Fenster ist zu
                         }
-                        menue_anpassen(h, b);
                     }
                 }
                 titel_setzen(h, b);
-                if !b.menue.is_null() {
-                    InvalidateRect(b.menue, null(), 0);
-                }
                 if b.auto_ende == 0 && b.zu_ende == 0 {
                     KillTimer(h, T_AUTO);
                 } else {
                     let mut rc: RECT = zeroed();
                     GetClientRect(h, &mut rc);
-                    rc.top = rc.bottom - (LEISTE * skal(h)) as i32;
+                    rc.top = rc.bottom - (LEISTE2 * skal(h)) as i32;
                     InvalidateRect(h, &rc, 0);
                 }
                 return 0;
@@ -1744,21 +1438,19 @@ pub unsafe extern "system" fn bild_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_GETMINMAXINFO => {
             let mm = lp as *mut MINMAXINFO;
             let s = skal(h);
-            let mut r = RECT { left: 0, top: 0, right: (MIN_BREITE * s) as i32, bottom: ((LEISTE + 2.0 * RAND + 60.0) * s) as i32 };
+            let mut r = RECT { left: 0, top: 0, right: (MIN_BREITE * s) as i32, bottom: ((LEISTE2 + 2.0 * RAND + 60.0) * s) as i32 };
             AdjustWindowRectEx(&mut r, WS_OVERLAPPEDWINDOW, 0, 0);
             (*mm).ptMinTrackSize.x = r.right - r.left;
             (*mm).ptMinTrackSize.y = r.bottom - r.top;
             0
         }
         WM_DPICHANGED => {
-            menue_zu(h, b);
             let r = &*(lp as *const RECT);
             SetWindowPos(h, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
             InvalidateRect(h, null(), 0);
             0
         }
         WM_SIZE => {
-            menue_zu(h, b);
             InvalidateRect(h, null(), 0);
             DefWindowProcW(h, msg, wp, lp)
         }
