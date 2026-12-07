@@ -1,6 +1,7 @@
 // EazyShot - Bildschirmbereich mit Lupe auswaehlen und direkt in die Zwischenablage kopieren
-// Version: 0.4 (07.12.2026 09:31)
+// Version: 0.5 (07.12.2026 10:04)
 // Changelog:
+// 07.12.2026 10:04 - Malwerkzeuge im Bildfenster (Stift, Rechteck, Kreis, X, 4 Farben, Rueckgaengig/Strg+Z), Markierungen beim Kopieren/Speichern eingerechnet; Zahnrad + Tray "Einstellungen..." (einst.rs): Fensterposition, automatisch speichern nach X Minuten in Bilder, automatisch schliessen nach Y Minuten, Restzeit im Titel + x zum Abbrechen, Strichstaerke-Knopf (HKCU\Software\EazyShot); --vorschau mit Beispiel-Markierungen, --vorschau-speichern, --einstellungen
 // 07.12.2026 09:31 - Bildfenster: Leiste unten, kleine Symbol-Knoepfe rechts (Kopieren, Speichern, Pin = immer oben), Erklaerung links bei Maus darueber; Einblendung Bildschirmmitte mit Icon (ein-/ausblenden, klickt durch)
 // 07.12.2026 09:19 - je Screenshot ein eigenes Fenster (bild.rs): Leiste oben Kopieren / Speichern (PNG) / Immer oben, Strg+C, Strg+S, Esc; Meldung unten rechts entfaellt; neues Icon "Zack-Blitz"
 // 07.12.2026 08:38 - umbenannt in EazyShot (eazyshot.exe, Tray, Startmenue EazyShot.lnk, Autostart-Wert EazyShot, Repo ChrisK79/eazyshot); alte Knips- und Knipsy-Eintraege werden beim Start entfernt
@@ -34,9 +35,10 @@ use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 mod bild;
+mod einst;
 mod update;
 
-pub const VERSION: &str = "0.4";
+pub const VERSION: &str = "0.5";
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_WERT: &str = "EazyShot";
 const ICO: &[u8] = include_bytes!("../eazyshot.ico");
@@ -139,6 +141,8 @@ fn main() {
         klasse("EazyShotOverlay", Some(overlay_proc), LoadCursorW(null_mut(), IDC_CROSS), a.icon_gross);
         klasse(bild::KLASSE, Some(bild::bild_proc), LoadCursorW(null_mut(), IDC_ARROW), a.icon_gross);
         klasse(bild::KLASSE_EIN, Some(bild::ein_proc), LoadCursorW(null_mut(), IDC_ARROW), a.icon_gross);
+        klasse(einst::KLASSE, Some(einst::einst_proc), LoadCursorW(null_mut(), IDC_ARROW), a.icon_gross);
+        einst::laden();
 
         a.haupt = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -158,8 +162,11 @@ fn main() {
         if nach_update {
             sprechblase("EazyShot", &format!("Aktualisiert auf Version {}.", VERSION));
         }
-        // --vorschau: Bildfenster + Einblendung mit erzeugtem Beispielbild (ohne Aufnahme, ohne Zwischenablage)
-        if std::env::args().any(|x| x == "--vorschau") {
+        // --vorschau: Bildfenster (mit Beispiel-Markierungen) + Einblendung mit erzeugtem Beispielbild
+        // (ohne Aufnahme, ohne Zwischenablage, speichert nie automatisch); --einstellungen: Einstellungsfenster
+        // --vorschau-speichern: wie --vorschau, aber Autospeichern nach den Einstellungen (Pruefung ohne Eingabe-Simulation)
+        let echt = std::env::args().any(|x| x == "--vorschau-speichern");
+        if echt || std::env::args().any(|x| x == "--vorschau") {
             let (bw, bh) = (360i32, 200i32);
             let mut pix = vec![255u8; (bw * bh * 4) as usize];
             for y in 0..bh {
@@ -173,8 +180,12 @@ fn main() {
             let mut arbeit: RECT = zeroed();
             SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut arbeit as *mut RECT as *mut _, 0);
             let scale = GetDpiForSystem() as f32 / 96.0;
-            bild::oeffnen(pix, bw, bh, arbeit.left + 200, arbeit.top + 150, arbeit, scale, true);
+            let hb = bild::oeffnen(pix, bw, bh, arbeit.left + 200, arbeit.top + 150, arbeit, scale, true);
+            bild::als_vorschau(hb, echt);
             bild::einblenden(bw, bh, true, arbeit, scale);
+        }
+        if std::env::args().any(|x| x == "--einstellungen") {
+            einst::oeffnen();
         }
 
         if !tasten_holen() {
@@ -187,6 +198,9 @@ fn main() {
 
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if einst::dialog_nachricht(&msg) {
+                continue; // Tab, Enter, Esc im Einstellungsfenster
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -213,6 +227,9 @@ unsafe fn klasse(name: &str, proc_: WNDPROC, cursor: HCURSOR, icon: HICON) {
     wc.hCursor = cursor;
     wc.hIcon = icon;
     wc.lpszClassName = n.as_ptr();
+    if name == einst::KLASSE {
+        wc.hbrBackground = (COLOR_WINDOW + 1) as usize as HBRUSH; // Dialogflaeche weiss wie die Steuerelemente
+    }
     RegisterClassW(&wc);
     std::mem::forget(n);
 }
@@ -272,6 +289,7 @@ unsafe fn menue() {
     AppendMenuW(m, MF_STRING, 10, wide("Bereich aufnehmen\tDruck").as_ptr());
     let haken = if autostart_an() { MF_CHECKED } else { MF_UNCHECKED };
     AppendMenuW(m, MF_STRING | haken, 12, wide("Mit Windows starten").as_ptr());
+    AppendMenuW(m, MF_STRING, 14, wide("Einstellungen...").as_ptr());
     AppendMenuW(m, MF_STRING, 13, wide("Nach Update suchen").as_ptr());
     AppendMenuW(m, MF_SEPARATOR, 0, null());
     AppendMenuW(m, MF_STRING, 11, wide("Beenden").as_ptr());
@@ -283,6 +301,7 @@ unsafe fn menue() {
     match id {
         10 => aufnahme_starten(),
         13 => update::jetzt_pruefen(a.haupt as usize),
+        14 => einst::oeffnen(),
         12 => {
             let neu = !autostart_an();
             autostart_setzen(neu);
