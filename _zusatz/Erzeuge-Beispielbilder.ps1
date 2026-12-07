@@ -1,6 +1,7 @@
 # Erzeuge-Beispielbilder.ps1 - Beispielbilder fuer die README (assets\auswahl.png, assets\meldung.png)
-# Version: 1.1 (07.12.2026 08:38)
+# Version: 1.2 (07.12.2026 09:40)
 # Changelog:
+# 07.12.2026 09:40 - statt Meldung wird das neue Bildfenster fotografiert (assetsenster.png) und geprueft: Strg+C legt das Bild erneut ab, Esc schliesst
 # 07.12.2026 08:38 - umbenannt in EazyShot (Prozess eazyshot, Fensterklassen EazyShotOverlay/EazyShotToast)
 # 02.12.2026 14:00 - angelegt
 #
@@ -20,9 +21,10 @@ public static class D {
  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
  [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Ri, B; }
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+ [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out R r, int n);
 }
 "@
-Write-Host "Erzeuge-Beispielbilder Version 1.1"
+Write-Host "Erzeuge-Beispielbilder Version 1.2"
 [D]::SetProcessDPIAware() | Out-Null
 $ziel = Join-Path (Split-Path $PSScriptRoot -Parent) "assets"
 New-Item -ItemType Directory -Force $ziel | Out-Null
@@ -82,12 +84,24 @@ Warte 400
 Foto $fx $fy $W $H (Join-Path $ziel "auswahl.png")
 [D]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
 Warte 500
-$t = [IntPtr]::Zero; for ($k = 0; $k -lt 20 -and $t -eq [IntPtr]::Zero; $k++) { $t = [D]::FindWindow("EazyShotToast", [NullString]::Value); if ($t -eq [IntPtr]::Zero) { Warte 100 } }
-if ($t -ne [IntPtr]::Zero) {
-    $r = New-Object D+R; [D]::GetWindowRect($t, [ref]$r) | Out-Null
-    Foto $r.L $r.T ($r.Ri - $r.L) ($r.B - $r.T) (Join-Path $ziel "meldung.png")
-} else { Write-Host "Meldung nicht gefunden" }
+$t = [IntPtr]::Zero; for ($k = 0; $k -lt 20 -and $t -eq [IntPtr]::Zero; $k++) { $t = [D]::FindWindow("EazyShotBild", [NullString]::Value); if ($t -eq [IntPtr]::Zero) { Warte 100 } }
 $form.Close()
+if ($t -eq [IntPtr]::Zero) { throw "Bildfenster nicht gefunden" }
 $img = [System.Windows.Forms.Clipboard]::GetImage()
-if ($img) { Write-Host "Zwischenablage: $($img.Width) x $($img.Height)" }
+if ($img) { Write-Host "Zwischenablage nach Aufnahme: $($img.Width) x $($img.Height)" } else { Write-Host "FEHLER: Zwischenablage leer" }
+Warte 700
+$r = New-Object D+R; [D]::DwmGetWindowAttribute($t, 9, [ref]$r, 16) | Out-Null   # 9 = sichtbare Raender ohne Schatten
+Write-Host "Bildfenster: $($r.Ri - $r.L) x $($r.B - $r.T) an $($r.L),$($r.T)"
+Foto $r.L $r.T ($r.Ri - $r.L) ($r.B - $r.T) (Join-Path $ziel "fenster.png")
+# Strg+C im Fenster: Zwischenablage vorher leeren
+[System.Windows.Forms.Clipboard]::Clear(); Warte 200
+$sb = New-Object System.Text.StringBuilder 64; [D]::GetClassName([D]::GetForegroundWindow(), $sb, 64) | Out-Null
+if ($sb.ToString() -ne "EazyShotBild") { throw "Bildfenster nicht vorne ('$($sb.ToString())') - keine Tasten gesendet" }
+[D]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero); [D]::keybd_event(0x43, 0, 0, [UIntPtr]::Zero); [D]::keybd_event(0x43, 0, 2, [UIntPtr]::Zero); [D]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+Warte 500
+$img = [System.Windows.Forms.Clipboard]::GetImage()
+if ($img) { Write-Host "Strg+C im Fenster: $($img.Width) x $($img.Height)" } else { Write-Host "FEHLER: Strg+C hat nichts abgelegt" }
+[D]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero); [D]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
+Warte 400
+Write-Host "Fenster nach Esc noch da: $([D]::FindWindow('EazyShotBild', [NullString]::Value) -ne [IntPtr]::Zero)"
 Get-ChildItem $ziel | ForEach-Object { Write-Host "$($_.Name) $($_.Length) Bytes" }

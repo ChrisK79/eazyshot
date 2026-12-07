@@ -1,6 +1,7 @@
 // EazyShot - Bildschirmbereich mit Lupe auswaehlen und direkt in die Zwischenablage kopieren
-// Version: 0.2 (07.12.2026 08:38)
+// Version: 0.3 (07.12.2026 09:30)
 // Changelog:
+// 07.12.2026 09:30 - je Screenshot ein eigenes Fenster (bild.rs): Leiste oben Kopieren / Speichern (PNG) / Immer oben, Strg+C, Strg+S, Esc; Meldung unten rechts entfaellt; neues Icon "Zack-Blitz"
 // 07.12.2026 08:38 - umbenannt in EazyShot (eazyshot.exe, Tray, Startmenue EazyShot.lnk, Autostart-Wert EazyShot, Repo ChrisK79/eazyshot); alte Knips- und Knipsy-Eintraege werden beim Start entfernt
 // 02.12.2026 13:53 - erste oeffentliche Fassung auf GitHub, neu nummeriert auf 0.1 (intern vorher 1.0 bis 1.4)
 // 02.12.2026 13:50 - umbenannt in Knipsy (exe, Tray, Startmenue, Autostart, Repo ChrisK79/knipsy); alte Knips-Eintraege werden beim Start entfernt
@@ -10,7 +11,8 @@
 // 02.12.2026 13:24 - angelegt: Tray-Icon, Druck / Strg+Druck, Lupe (Variante C), Zwischenablage, Meldung
 //
 // Bedienung: Druck (oder Strg+Druck, oder Linksklick aufs Tray-Icon) friert den Bildschirm ein.
-// Bereich mit der Maus aufziehen -> beim Loslassen liegt das Bild in der Zwischenablage.
+// Bereich mit der Maus aufziehen -> beim Loslassen liegt das Bild in der Zwischenablage und
+// ein eigenes Fenster mit dem Bild geht auf (nochmal kopieren, als PNG speichern, immer oben).
 // Pfeiltasten = Maus 1 Pixel, Esc / Rechtsklick = Abbruch. Rechtsklick aufs Tray-Icon = Beenden.
 #![windows_subsystem = "windows"]
 
@@ -30,9 +32,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+mod bild;
 mod update;
 
-pub const VERSION: &str = "0.2";
+pub const VERSION: &str = "0.3";
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_WERT: &str = "EazyShot";
 const ICO: &[u8] = include_bytes!("../eazyshot.ico");
@@ -66,7 +69,6 @@ struct App {
     hinst: HINSTANCE,
     haupt: HWND,
     overlay: HWND,
-    toast: HWND,
     icon_klein: HICON,
     icon_gross: HICON,
     taskbar_msg: u32,
@@ -80,8 +82,6 @@ struct App {
     zieht: bool,
     start: POINT,
     cur: POINT,
-    toast_text: String,
-    toast_scale: f32,
     taste1: bool,
     taste2: bool,
 }
@@ -115,7 +115,6 @@ fn main() {
             hinst,
             haupt: null_mut(),
             overlay: null_mut(),
-            toast: null_mut(),
             icon_klein: icon_aus_ico(GetSystemMetrics(SM_CXSMICON)),
             icon_gross: icon_aus_ico(64),
             taskbar_msg: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
@@ -129,8 +128,6 @@ fn main() {
             zieht: false,
             start: POINT { x: 0, y: 0 },
             cur: POINT { x: 0, y: 0 },
-            toast_text: String::new(),
-            toast_scale: 1.0,
             taste1: false,
             taste2: false,
         });
@@ -139,7 +136,7 @@ fn main() {
 
         klasse("EazyShotHaupt", Some(haupt_proc), null_mut(), a.icon_gross);
         klasse("EazyShotOverlay", Some(overlay_proc), LoadCursorW(null_mut(), IDC_CROSS), a.icon_gross);
-        klasse("EazyShotToast", Some(toast_proc), LoadCursorW(null_mut(), IDC_ARROW), a.icon_gross);
+        klasse(bild::KLASSE, Some(bild::bild_proc), LoadCursorW(null_mut(), IDC_ARROW), a.icon_gross);
 
         a.haupt = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -676,10 +673,25 @@ unsafe fn zeichnen(a: &App) {
     DeleteObject(pen);
 }
 
-unsafe fn in_zwischenablage(a: &App, r: RECT) -> bool {
+// Auswahl aus dem eingefrorenen Bild kopieren: BGRA, oben zuerst, Alpha 255
+unsafe fn ausschnitt(a: &App, r: RECT) -> Vec<u8> {
     let hell = a.hell.as_ref().unwrap();
-    let w = r.right - r.left;
-    let h = r.bottom - r.top;
+    let w = (r.right - r.left) as usize;
+    let h = (r.bottom - r.top) as usize;
+    let quelle = std::slice::from_raw_parts(hell.bits, (a.vw as usize) * (a.vh as usize) * 4);
+    let mut pix = vec![0u8; w * h * 4];
+    for y in 0..h {
+        let s0 = ((r.top as usize + y) * a.vw as usize + r.left as usize) * 4;
+        pix[y * w * 4..(y + 1) * w * 4].copy_from_slice(&quelle[s0..s0 + w * 4]);
+    }
+    for i in (3..pix.len()).step_by(4) {
+        pix[i] = 255;
+    }
+    pix
+}
+
+// Bild (BGRA, oben zuerst) als 24-Bit-DIB in die Zwischenablage
+pub(crate) unsafe fn in_zwischenablage(owner: HWND, pix: &[u8], w: i32, h: i32) -> bool {
     let stride = ((w * 3 + 3) & !3) as usize;
     let kopf = size_of::<BITMAPINFOHEADER>();
     let groesse = kopf + stride * h as usize;
@@ -697,21 +709,20 @@ unsafe fn in_zwischenablage(a: &App, r: RECT) -> bool {
     (*bih).biBitCount = 24;
     (*bih).biSizeImage = (stride * h as usize) as u32;
     let daten = std::slice::from_raw_parts_mut(p.add(kopf), stride * h as usize);
-    let quelle = std::slice::from_raw_parts(hell.bits, (a.vw as usize) * (a.vh as usize) * 4);
     for zeile in 0..h as usize {
-        let sy = r.top as usize + (h as usize - 1 - zeile);
-        let s0 = (sy * a.vw as usize + r.left as usize) * 4;
+        let sy = h as usize - 1 - zeile;
+        let s0 = sy * w as usize * 4;
         let d0 = zeile * stride;
         for x in 0..w as usize {
-            daten[d0 + x * 3] = quelle[s0 + x * 4];
-            daten[d0 + x * 3 + 1] = quelle[s0 + x * 4 + 1];
-            daten[d0 + x * 3 + 2] = quelle[s0 + x * 4 + 2];
+            daten[d0 + x * 3] = pix[s0 + x * 4];
+            daten[d0 + x * 3 + 1] = pix[s0 + x * 4 + 1];
+            daten[d0 + x * 3 + 2] = pix[s0 + x * 4 + 2];
         }
     }
     GlobalUnlock(hmem);
     let mut offen = false;
     for _ in 0..10 {
-        if OpenClipboard(a.haupt) != 0 {
+        if OpenClipboard(owner) != 0 {
             offen = true;
             break;
         }
@@ -767,14 +778,12 @@ unsafe extern "system" fn overlay_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 let r = auswahl(a);
                 let (w, hh) = (r.right - r.left, r.bottom - r.top);
                 if w >= 3 && hh >= 3 {
-                    let ok = in_zwischenablage(a, r);
-                    let (_, arbeit, scale) = monitor(a, a.cur.x, a.cur.y);
+                    let pix = ausschnitt(a, r);
+                    let ok = in_zwischenablage(a.haupt, &pix, w, hh);
+                    let (_, arbeit, scale) = monitor(a, r.left, r.top);
+                    let (sx, sy) = (a.vx + r.left, a.vy + r.top);
                     aufnahme_ende();
-                    if ok {
-                        meldung(&format!("{} x {} Pixel in der Zwischenablage", w, hh), arbeit, scale);
-                    } else {
-                        meldung("Zwischenablage war gesperrt", arbeit, scale);
-                    }
+                    bild::oeffnen(pix, w, hh, sx, sy, arbeit, scale, ok);
                 } else {
                     a.zieht = false;
                     InvalidateRect(h, null(), 0);
@@ -824,78 +833,3 @@ unsafe fn abbruch(h: HWND) {
     }
 }
 
-// ---------- Meldung unten rechts ----------
-
-unsafe fn meldung(text: &str, arbeit: RECT, scale: f32) {
-    let a = app();
-    if !a.toast.is_null() {
-        DestroyWindow(a.toast);
-    }
-    a.toast_text = text.to_string();
-    a.toast_scale = scale;
-    let tw = (320.0 * scale) as i32;
-    let th = (64.0 * scale) as i32;
-    let rand = (16.0 * scale) as i32;
-    a.toast = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-        wide("EazyShotToast").as_ptr(),
-        wide("EazyShot").as_ptr(),
-        WS_POPUP,
-        arbeit.right - tw - rand,
-        arbeit.bottom - th - rand,
-        tw, th,
-        null_mut(), null_mut(), a.hinst, null(),
-    );
-    ShowWindow(a.toast, SW_SHOWNOACTIVATE);
-    SetTimer(a.toast, 1, 2000, None);
-}
-
-unsafe extern "system" fn toast_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let a = app();
-    match msg {
-        WM_PAINT => {
-            let mut ps: PAINTSTRUCT = zeroed();
-            let dc = BeginPaint(h, &mut ps);
-            let s = a.toast_scale;
-            let mut rc: RECT = zeroed();
-            GetClientRect(h, &mut rc);
-            let bg = CreateSolidBrush(rgb(DUNKEL.0, DUNKEL.1, DUNKEL.2));
-            FillRect(dc, &rc, bg);
-            DeleteObject(bg);
-            let rand = CreateSolidBrush(rgb(GRUEN.0, GRUEN.1, GRUEN.2));
-            FrameRect(dc, &rc, rand);
-            DeleteObject(rand);
-            let ig = (32.0 * s) as i32;
-            let links = (14.0 * s) as i32;
-            DrawIconEx(dc, links, (rc.bottom - ig) / 2, a.icon_gross, ig, ig, 0, null_mut(), DI_NORMAL);
-            SetBkMode(dc, TRANSPARENT as _);
-            let tx = links * 2 + ig;
-            let f1 = schrift((15.0 * s) as i32, true);
-            let af = SelectObject(dc, f1);
-            SetTextColor(dc, rgb(255, 255, 255));
-            let mut r1 = RECT { left: tx, top: (12.0 * s) as i32, right: rc.right - links, bottom: rc.bottom / 2 + (2.0 * s) as i32 };
-            DrawTextW(dc, wide("Screenshot kopiert").as_ptr(), -1, &mut r1, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
-            let f2 = schrift((12.0 * s) as i32, false);
-            SelectObject(dc, f2);
-            SetTextColor(dc, rgb(0xB4, 0xB2, 0xA9));
-            let mut r2 = RECT { left: tx, top: rc.bottom / 2 + (3.0 * s) as i32, right: rc.right - links, bottom: rc.bottom };
-            DrawTextW(dc, wide(&a.toast_text).as_ptr(), -1, &mut r2, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
-            SelectObject(dc, af);
-            DeleteObject(f1);
-            DeleteObject(f2);
-            EndPaint(h, &ps);
-            0
-        }
-        WM_TIMER | WM_LBUTTONUP => {
-            DestroyWindow(h);
-            0
-        }
-        WM_DESTROY => {
-            if a.toast == h {
-                a.toast = null_mut();
-            }
-            0
-        }
-        _ => DefWindowProcW(h, msg, wp, lp),
-    }
-}
