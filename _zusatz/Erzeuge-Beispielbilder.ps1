@@ -1,7 +1,7 @@
 # Erzeuge-Beispielbilder.ps1 - Beispielbilder fuer die README (assets\auswahl.png, assets\meldung.png)
-# Version: 1.2 (07.12.2026 09:40)
+# Version: 1.2 (07.12.2026 09:19)
 # Changelog:
-# 07.12.2026 09:40 - statt Meldung wird das neue Bildfenster fotografiert (assetsenster.png) und geprueft: Strg+C legt das Bild erneut ab, Esc schliesst
+# 07.12.2026 09:19 - statt Meldung wird das neue Bildfenster fotografiert (assetsenster.png) und geprueft: Strg+C legt das Bild erneut ab, Esc schliesst
 # 07.12.2026 08:38 - umbenannt in EazyShot (Prozess eazyshot, Fensterklassen EazyShotOverlay/EazyShotToast)
 # 02.12.2026 14:00 - angelegt
 #

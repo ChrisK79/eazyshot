@@ -1,7 +1,7 @@
 # Erzeuge-Icon.ps1 - zeichnet das Programm-Icon (Variante D "Zack-Blitz": Blitz im Auswahlrahmen) als eazyshot.ico
-# Version: 2.0 (07.12.2026 09:15)
+# Version: 2.0 (07.12.2026 09:19)
 # Changelog:
-# 07.12.2026 09:15 - neues Icon Variante D (vom User gewaehlt): lila Kachel, helle Auswahl-Ecken, gelber Blitz; bis 24 px nur Blitz
+# 07.12.2026 09:19 - neues Icon Variante D (vom User gewaehlt): lila Kachel, helle Auswahl-Ecken, gelber Blitz; bis 24 px nur Blitz
 # 07.12.2026 08:38 - umbenannt in EazyShot (eazyshot.exe, eazyshot.ico, Repo ChrisK79/eazyshot)
 # 02.12.2026 13:50 - umbenannt in Knipsy (knipsy.exe, knipsy.ico, Repo ChrisK79/knipsy)
 # 02.12.2026 13:24 - angelegt

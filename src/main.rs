@@ -1,7 +1,7 @@
 // EazyShot - Bildschirmbereich mit Lupe auswaehlen und direkt in die Zwischenablage kopieren
-// Version: 0.3 (07.12.2026 09:30)
+// Version: 0.3 (07.12.2026 09:19)
 // Changelog:
-// 07.12.2026 09:30 - je Screenshot ein eigenes Fenster (bild.rs): Leiste oben Kopieren / Speichern (PNG) / Immer oben, Strg+C, Strg+S, Esc; Meldung unten rechts entfaellt; neues Icon "Zack-Blitz"
+// 07.12.2026 09:19 - je Screenshot ein eigenes Fenster (bild.rs): Leiste oben Kopieren / Speichern (PNG) / Immer oben, Strg+C, Strg+S, Esc; Meldung unten rechts entfaellt; neues Icon "Zack-Blitz"
 // 07.12.2026 08:38 - umbenannt in EazyShot (eazyshot.exe, Tray, Startmenue EazyShot.lnk, Autostart-Wert EazyShot, Repo ChrisK79/eazyshot); alte Knips- und Knipsy-Eintraege werden beim Start entfernt
 // 02.12.2026 13:53 - erste oeffentliche Fassung auf GitHub, neu nummeriert auf 0.1 (intern vorher 1.0 bis 1.4)
 // 02.12.2026 13:50 - umbenannt in Knipsy (exe, Tray, Startmenue, Autostart, Repo ChrisK79/knipsy); alte Knips-Eintraege werden beim Start entfernt
