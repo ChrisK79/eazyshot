@@ -1,6 +1,7 @@
 // EazyShot - Bildschirmbereich mit Lupe auswaehlen und direkt in die Zwischenablage kopieren
-// Version: 0.5 (07.12.2026 10:04)
+// Version: 0.6 (07.12.2026 10:42)
 // Changelog:
+// 07.12.2026 10:42 - Fenster passend zum Screenshot (schmale Leiste Variante B mit "..."-Menue: X, Farben, eigene Farbe, Strichstaerke, Rueckgaengig, Pin, Restzeiten), Groesse nur im Titel, Titel nach Speichern mit vollem Pfad; Schnellspeichern (Blitz, Strg+Umschalt+S) in Ordner aus den Einstellungen (Standard Bilder\EazyShot, wird angelegt), Speichern-Dialog PNG oder JPG, Dateityp fuer Schnell-/Autospeichern; eigene Farbe (+, Windows-Farbwahl, gemerkt); Text-Werkzeug (tippen, Enter, Esc, Groesse per Knopf/Mausrad); --vorschau-breit, --menue
 // 07.12.2026 10:04 - Malwerkzeuge im Bildfenster (Stift, Rechteck, Kreis, X, 4 Farben, Rueckgaengig/Strg+Z), Markierungen beim Kopieren/Speichern eingerechnet; Zahnrad + Tray "Einstellungen..." (einst.rs): Fensterposition, automatisch speichern nach X Minuten in Bilder, automatisch schliessen nach Y Minuten, Restzeit im Titel + x zum Abbrechen, Strichstaerke-Knopf (HKCU\Software\EazyShot); --vorschau mit Beispiel-Markierungen, --vorschau-speichern, --einstellungen
 // 07.12.2026 09:31 - Bildfenster: Leiste unten, kleine Symbol-Knoepfe rechts (Kopieren, Speichern, Pin = immer oben), Erklaerung links bei Maus darueber; Einblendung Bildschirmmitte mit Icon (ein-/ausblenden, klickt durch)
 // 07.12.2026 09:19 - je Screenshot ein eigenes Fenster (bild.rs): Leiste oben Kopieren / Speichern (PNG) / Immer oben, Strg+C, Strg+S, Esc; Meldung unten rechts entfaellt; neues Icon "Zack-Blitz"
@@ -38,7 +39,7 @@ mod bild;
 mod einst;
 mod update;
 
-pub const VERSION: &str = "0.5";
+pub const VERSION: &str = "0.6";
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_WERT: &str = "EazyShot";
 const ICO: &[u8] = include_bytes!("../eazyshot.ico");
@@ -142,6 +143,7 @@ fn main() {
         klasse(bild::KLASSE, Some(bild::bild_proc), LoadCursorW(null_mut(), IDC_ARROW), a.icon_gross);
         klasse(bild::KLASSE_EIN, Some(bild::ein_proc), LoadCursorW(null_mut(), IDC_ARROW), a.icon_gross);
         klasse(einst::KLASSE, Some(einst::einst_proc), LoadCursorW(null_mut(), IDC_ARROW), a.icon_gross);
+        klasse(bild::KLASSE_MENUE, Some(bild::menue_proc), LoadCursorW(null_mut(), IDC_ARROW), a.icon_gross);
         einst::laden();
 
         a.haupt = CreateWindowExW(
@@ -165,9 +167,11 @@ fn main() {
         // --vorschau: Bildfenster (mit Beispiel-Markierungen) + Einblendung mit erzeugtem Beispielbild
         // (ohne Aufnahme, ohne Zwischenablage, speichert nie automatisch); --einstellungen: Einstellungsfenster
         // --vorschau-speichern: wie --vorschau, aber Autospeichern nach den Einstellungen (Pruefung ohne Eingabe-Simulation)
+        // --vorschau-breit: breites Beispielbild (alles in einer Zeile, Werkzeug Text aktiv); --menue: "..."-Menue aufklappen
         let echt = std::env::args().any(|x| x == "--vorschau-speichern");
-        if echt || std::env::args().any(|x| x == "--vorschau") {
-            let (bw, bh) = (360i32, 200i32);
+        let breit = std::env::args().any(|x| x == "--vorschau-breit");
+        if echt || breit || std::env::args().any(|x| x == "--vorschau") {
+            let (bw, bh) = if breit { (820i32, 260i32) } else { (360i32, 200i32) };
             let mut pix = vec![255u8; (bw * bh * 4) as usize];
             for y in 0..bh {
                 for x in 0..bw {
@@ -181,8 +185,12 @@ fn main() {
             SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut arbeit as *mut RECT as *mut _, 0);
             let scale = GetDpiForSystem() as f32 / 96.0;
             let hb = bild::oeffnen(pix, bw, bh, arbeit.left + 200, arbeit.top + 150, arbeit, scale, true);
-            bild::als_vorschau(hb, echt);
-            bild::einblenden(bw, bh, true, arbeit, scale);
+            bild::als_vorschau(hb, echt, breit);
+            if std::env::args().any(|x| x == "--menue") {
+                bild::menue_zeigen(hb);
+            } else {
+                bild::einblenden(bw, bh, true, arbeit, scale);
+            }
         }
         if std::env::args().any(|x| x == "--einstellungen") {
             einst::oeffnen();
@@ -229,6 +237,9 @@ unsafe fn klasse(name: &str, proc_: WNDPROC, cursor: HCURSOR, icon: HICON) {
     wc.lpszClassName = n.as_ptr();
     if name == einst::KLASSE {
         wc.hbrBackground = (COLOR_WINDOW + 1) as usize as HBRUSH; // Dialogflaeche weiss wie die Steuerelemente
+    }
+    if name == bild::KLASSE_MENUE {
+        wc.style = CS_DROPSHADOW; // "..."-Menue mit Schatten
     }
     RegisterClassW(&wc);
     std::mem::forget(n);

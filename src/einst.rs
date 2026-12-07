@@ -1,4 +1,4 @@
-// einst.rs - Einstellungen: Werte in HKCU\Software\EazyShot (DWORD), Fensterposition berechnen,
+// einst.rs - Einstellungen: Werte in HKCU\Software\EazyShot (DWORD, Ordner als REG_SZ), Fensterposition berechnen,
 // kleines Einstellungsfenster (Win32-Steuerelemente, Optik ueber Aktivierungskontext comctl32 v6).
 
 use std::mem::{size_of, zeroed};
@@ -7,10 +7,12 @@ use std::sync::Mutex;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::ApplicationInstallationAndServicing::*;
+use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::UI::HiDpi::GetDpiForMonitor;
 use windows_sys::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use crate::{app, schrift, wide};
@@ -24,7 +26,7 @@ pub const POS_MAUS: u32 = 1;
 pub const POS_FEST: u32 = 2;
 pub const ECKEN: [&str; 5] = ["oben links", "oben rechts", "unten links", "unten rechts", "Mitte"];
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Einst {
     pub position: u32,
     pub ecke: u32,
@@ -33,11 +35,27 @@ pub struct Einst {
     pub auto_zu: bool,
     pub zu_min: u32,
     pub dicke: u32, // Strichstaerke-Index 0..3 (zuletzt gewaehlt)
+    pub jpg: bool, // Schnell-/Autospeichern als JPG statt PNG (auch Vorauswahl im Speichern-Dialog)
+    pub ordner: String, // Ordner fuer Schnell-/Autospeichern; leer = Bilder\EazyShot
+    pub eigene: Option<u32>, // eigene Farbe 0xRRGGBB
+    pub textgr: u32, // Schriftgroesse Text bei 100 % (8..120)
 }
 
 impl Einst {
     pub const fn standard() -> Einst {
-        Einst { position: POS_STELLE, ecke: 3, auto_an: false, auto_min: 5, auto_zu: false, zu_min: 7, dicke: 1 }
+        Einst {
+            position: POS_STELLE,
+            ecke: 3,
+            auto_an: false,
+            auto_min: 5,
+            auto_zu: false,
+            zu_min: 7,
+            dicke: 1,
+            jpg: false,
+            ordner: String::new(),
+            eigene: None,
+            textgr: 20,
+        }
     }
 }
 
@@ -45,20 +63,51 @@ static AKTUELL: Mutex<Einst> = Mutex::new(Einst::standard());
 static mut FENSTER: HWND = null_mut();
 
 pub fn holen() -> Einst {
-    *AKTUELL.lock().unwrap()
+    AKTUELL.lock().unwrap().clone()
 }
 
-/// Strichstaerke aus dem Bildfenster merken (gilt fuer neue Fenster und den naechsten Start)
-pub fn dicke_merken(d: u32) {
+/// Wert aus dem Bildfenster merken (Strichstaerke, Schriftgroesse, eigene Farbe; gilt fuer neue Fenster und den naechsten Start)
+pub fn merken(f: impl FnOnce(&mut Einst)) {
     let mut e = holen();
-    e.dicke = d.min(3);
-    *AKTUELL.lock().unwrap() = e;
+    f(&mut e);
     schreiben(SCHLUESSEL, &e);
+    *AKTUELL.lock().unwrap() = e;
 }
 
 /// beim Start: Werte aus der Registry lesen
 pub fn laden() {
     *AKTUELL.lock().unwrap() = lesen(SCHLUESSEL);
+}
+
+/// Ordner "Bilder" des Benutzers (FOLDERID_Pictures)
+pub fn bilder_ordner() -> String {
+    unsafe {
+        let mut p: windows_sys::core::PWSTR = null_mut();
+        let mut o = String::new();
+        if SHGetKnownFolderPath(&FOLDERID_Pictures, 0, null_mut(), &mut p) == 0 && !p.is_null() {
+            let mut n = 0;
+            while *p.add(n) != 0 {
+                n += 1;
+            }
+            o = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+        }
+        if !p.is_null() {
+            CoTaskMemFree(p as *const _);
+        }
+        o
+    }
+}
+
+/// Standardordner fuer Schnell-/Autospeichern: Bilder\EazyShot
+pub fn standard_ordner() -> String {
+    let b = bilder_ordner();
+    if b.is_empty() { b } else { format!("{}\\EazyShot", b) }
+}
+
+/// Ordner, in den Schnell-/Autospeichern schreibt (leer eingestellt = Standard)
+pub fn ordner_voll(e: &Einst) -> String {
+    let o = e.ordner.trim().trim_end_matches('\\');
+    if o.is_empty() { standard_ordner() } else { o.to_string() }
 }
 
 fn dword(pfad: &str, name: &str) -> Option<u32> {
@@ -68,6 +117,19 @@ fn dword(pfad: &str, name: &str) -> Option<u32> {
         RegGetValueW(HKEY_CURRENT_USER, wide(pfad).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_DWORD, null_mut(), &mut v as *mut u32 as *mut _, &mut cb)
     };
     if r == 0 { Some(v) } else { None }
+}
+
+fn text(pfad: &str, name: &str) -> Option<String> {
+    let mut buf = vec![0u16; 1024];
+    let mut cb = (buf.len() * 2) as u32;
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, wide(pfad).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr() as *mut _, &mut cb)
+    };
+    if r != 0 {
+        return None;
+    }
+    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..n]))
 }
 
 /// liest die Werte; fehlende oder unsinnige Werte = Standard
@@ -80,7 +142,11 @@ pub fn lesen(pfad: &str) -> Einst {
     let auto_zu = dword(pfad, "AutoSchliessen").map(|v| v != 0).unwrap_or(s.auto_zu);
     let zu_min = dword(pfad, "SchliessenMinuten").filter(|v| (1..=120).contains(v)).unwrap_or(s.zu_min);
     let dicke = dword(pfad, "Strichstaerke").filter(|v| *v < 4).unwrap_or(s.dicke);
-    Einst { position, ecke, auto_an, auto_min, auto_zu, zu_min, dicke }
+    let jpg = dword(pfad, "Dateityp") == Some(1);
+    let ordner = text(pfad, "Ordner").unwrap_or_default();
+    let eigene = dword(pfad, "EigeneFarbe").filter(|v| *v <= 0xFF_FFFF);
+    let textgr = dword(pfad, "Textgroesse").filter(|v| (8..=120).contains(v)).unwrap_or(s.textgr);
+    Einst { position, ecke, auto_an, auto_min, auto_zu, zu_min, dicke, jpg, ordner, eigene, textgr }
 }
 
 /// schreibt alle Werte (Schluessel wird bei Bedarf angelegt)
@@ -99,9 +165,22 @@ pub fn schreiben(pfad: &str, e: &Einst) -> bool {
             ("AutoSchliessen", e.auto_zu as u32),
             ("SchliessenMinuten", e.zu_min.clamp(1, 120)),
             ("Strichstaerke", e.dicke.min(3)),
+            ("Dateityp", e.jpg as u32),
+            ("Textgroesse", e.textgr.clamp(8, 120)),
         ] {
             ok &= RegSetValueExW(k, wide(name).as_ptr(), 0, REG_DWORD, &wert as *const u32 as *const u8, 4) == 0;
         }
+        match e.eigene {
+            Some(c) => {
+                let c = c & 0xFF_FFFF;
+                ok &= RegSetValueExW(k, wide("EigeneFarbe").as_ptr(), 0, REG_DWORD, &c as *const u32 as *const u8, 4) == 0;
+            }
+            None => {
+                RegDeleteValueW(k, wide("EigeneFarbe").as_ptr());
+            }
+        }
+        let o = wide(e.ordner.trim());
+        ok &= RegSetValueExW(k, wide("Ordner").as_ptr(), 0, REG_SZ, o.as_ptr() as *const u8, (o.len() * 2) as u32) == 0;
         RegCloseKey(k);
         ok
     }
@@ -144,6 +223,10 @@ const ID_AUTO: i32 = 105;
 const ID_MIN: i32 = 106;
 const ID_ZU: i32 = 107;
 const ID_ZUMIN: i32 = 108;
+const ID_ORDNER: i32 = 109;
+const ID_WAHL: i32 = 110;
+const ID_PNG: i32 = 111;
+const ID_JPG: i32 = 112;
 
 static mut AKTX: HANDLE = null_mut();
 
@@ -185,7 +268,7 @@ pub unsafe fn oeffnen() {
     let z = |v: f32| (v * s) as i32;
 
     let stil = WS_CAPTION | WS_SYSMENU | WS_POPUP;
-    let (cw, ch) = (z(400.0), z(338.0));
+    let (cw, ch) = (z(400.0), z(440.0));
     let mut rc = RECT { left: 0, top: 0, right: cw, bottom: ch };
     AdjustWindowRectEx(&mut rc, stil, 0, WS_EX_DLGMODALFRAME);
     let (fw, fh) = (rc.right - rc.left, rc.bottom - rc.top);
@@ -237,22 +320,32 @@ pub unsafe fn oeffnen() {
     let r = match e.position { POS_MAUS => r2, POS_FEST => r3, _ => r1 };
     SendMessageW(r, BM_SETCHECK, 1, 0);
     el("STATIC", "", 0x10 /* SS_ETCHEDHORZ */, 20, 128, 360, 2, 0, false);
-    el("STATIC", "Automatisch", 0, 20, 142, 360, 20, 0, true);
-    let c1 = el("BUTTON", "nach", bs(BS_AUTOCHECKBOX) | WS_TABSTOP | WS_GROUP, 32, 170, 60, 22, ID_AUTO, false);
-    let ed = el("EDIT", &e.auto_min.to_string(), bs(ES_NUMBER) | bs(ES_CENTER) | WS_BORDER | WS_TABSTOP, 94, 170, 44, 22, ID_MIN, false);
+    el("STATIC", "Schnell speichern und automatisch speichern", 0, 20, 142, 360, 20, 0, true);
+    el("STATIC", "Ordner:", 0, 32, 172, 60, 20, 0, false);
+    let eo = el("EDIT", &ordner_voll(&e), bs(ES_AUTOHSCROLL) | WS_BORDER | WS_TABSTOP | WS_GROUP, 94, 169, 244, 23, ID_ORDNER, false);
+    SendMessageW(eo, windows_sys::Win32::UI::Controls::EM_LIMITTEXT, 900, 0);
+    el("BUTTON", "...", WS_TABSTOP, 342, 168, 38, 25, ID_WAHL, false);
+    el("STATIC", "Dateityp:", 0, 32, 202, 60, 20, 0, false);
+    let rp = el("BUTTON", "PNG", bs(BS_AUTORADIOBUTTON) | WS_GROUP | WS_TABSTOP, 94, 199, 64, 22, ID_PNG, false);
+    let rj = el("BUTTON", "JPG", bs(BS_AUTORADIOBUTTON), 162, 199, 64, 22, ID_JPG, false);
+    SendMessageW(if e.jpg { rj } else { rp }, BM_SETCHECK, 1, 0);
+    el("STATIC", "Datei: EazyShot_JJJJ-MM-TT_hhmmss.png / .jpg", 0, 32, 226, 350, 20, 0, false);
+    el("STATIC", "", 0x10 /* SS_ETCHEDHORZ */, 20, 254, 360, 2, 0, false);
+    el("STATIC", "Automatisch", 0, 20, 268, 360, 20, 0, true);
+    let c1 = el("BUTTON", "nach", bs(BS_AUTOCHECKBOX) | WS_TABSTOP | WS_GROUP, 32, 296, 60, 22, ID_AUTO, false);
+    let ed = el("EDIT", &e.auto_min.to_string(), bs(ES_NUMBER) | bs(ES_CENTER) | WS_BORDER | WS_TABSTOP, 94, 296, 44, 22, ID_MIN, false);
     SendMessageW(ed, windows_sys::Win32::UI::Controls::EM_LIMITTEXT, 3, 0);
-    el("STATIC", "Minuten als PNG in \"Bilder\" speichern", 0, 146, 173, 240, 20, 0, false);
-    let c2 = el("BUTTON", "nach", bs(BS_AUTOCHECKBOX) | WS_TABSTOP, 32, 198, 60, 22, ID_ZU, false);
-    let ed2 = el("EDIT", &e.zu_min.to_string(), bs(ES_NUMBER) | bs(ES_CENTER) | WS_BORDER | WS_TABSTOP, 94, 198, 44, 22, ID_ZUMIN, false);
+    el("STATIC", "Minuten speichern (Ordner oben)", 0, 146, 299, 240, 20, 0, false);
+    let c2 = el("BUTTON", "nach", bs(BS_AUTOCHECKBOX) | WS_TABSTOP, 32, 324, 60, 22, ID_ZU, false);
+    let ed2 = el("EDIT", &e.zu_min.to_string(), bs(ES_NUMBER) | bs(ES_CENTER) | WS_BORDER | WS_TABSTOP, 94, 324, 44, 22, ID_ZUMIN, false);
     SendMessageW(ed2, windows_sys::Win32::UI::Controls::EM_LIMITTEXT, 3, 0);
-    el("STATIC", "Minuten Fenster schlie\u{df}en", 0, 146, 201, 240, 20, 0, false);
+    el("STATIC", "Minuten Fenster schlie\u{df}en", 0, 146, 327, 240, 20, 0, false);
     SendMessageW(c1, BM_SETCHECK, e.auto_an as usize, 0);
     SendMessageW(c2, BM_SETCHECK, e.auto_zu as usize, 0);
-    el("STATIC", "Datei: EazyShot_JJJJ-MM-TT_hhmmss.png", 0, 52, 228, 330, 20, 0, false);
-    el("STATIC", "Mit Speichern: schlie\u{df}t nur, wenn das Bild gespeichert ist.", 0, 52, 248, 330, 20, 0, false);
-    el("STATIC", "", 0x10 /* SS_ETCHEDHORZ */, 20, 278, 360, 2, 0, false);
-    el("BUTTON", "OK", bs(BS_DEFPUSHBUTTON) | WS_TABSTOP | WS_GROUP, 196, 294, 90, 28, IDOK, false);
-    el("BUTTON", "Abbrechen", WS_TABSTOP, 292, 294, 90, 28, IDCANCEL, false);
+    el("STATIC", "Mit Speichern: schlie\u{df}t nur, wenn das Bild gespeichert ist.", 0, 52, 352, 330, 20, 0, false);
+    el("STATIC", "", 0x10 /* SS_ETCHEDHORZ */, 20, 380, 360, 2, 0, false);
+    el("BUTTON", "OK", bs(BS_DEFPUSHBUTTON) | WS_TABSTOP | WS_GROUP, 196, 396, 90, 28, IDOK, false);
+    el("BUTTON", "Abbrechen", WS_TABSTOP, 292, 396, 90, 28, IDCANCEL, false);
     SetWindowLongPtrW(h, GWLP_USERDATA, Box::into_raw(Box::new((f, ff))) as isize);
     sperren(h);
     if !ctx.is_null() {
@@ -272,10 +365,45 @@ unsafe fn sperren(h: HWND) {
     EnableWindow(GetDlgItem(h, ID_ZUMIN), an(ID_ZU) as i32);
 }
 
+unsafe fn feldtext(h: HWND, id: i32) -> String {
+    let mut buf = [0u16; 1024];
+    let n = GetWindowTextW(GetDlgItem(h, id), buf.as_mut_ptr(), buf.len() as i32) as usize;
+    String::from_utf16_lossy(&buf[..n]).trim().to_string()
+}
+
 unsafe fn minuten(h: HWND, id: i32) -> u32 {
-    let mut buf = [0u16; 8];
-    let n = GetWindowTextW(GetDlgItem(h, id), buf.as_mut_ptr(), 8) as usize;
-    String::from_utf16_lossy(&buf[..n]).trim().parse().unwrap_or(0)
+    feldtext(h, id).parse().unwrap_or(0)
+}
+
+// Ordnerauswahl (SHBrowseForFolderW), startet im eingetragenen Ordner
+unsafe extern "system" fn wahl_start(hw: HWND, msg: u32, _lp: LPARAM, daten: LPARAM) -> i32 {
+    if msg == 1 {
+        // BFFM_INITIALIZED -> BFFM_SETSELECTIONW
+        SendMessageW(hw, WM_USER + 103, 1, daten);
+    }
+    0
+}
+
+unsafe fn ordner_waehlen(h: HWND) {
+    let start = wide(&feldtext(h, ID_ORDNER));
+    let titel = wide("Ordner f\u{fc}r Schnellspeichern und automatisches Speichern");
+    let mut name = [0u16; 260];
+    let mut bi: BROWSEINFOW = zeroed();
+    bi.hwndOwner = h;
+    bi.pszDisplayName = name.as_mut_ptr();
+    bi.lpszTitle = titel.as_ptr();
+    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    bi.lpfn = Some(wahl_start);
+    bi.lParam = start.as_ptr() as isize;
+    let pidl = SHBrowseForFolderW(&bi);
+    if pidl.is_null() {
+        return;
+    }
+    let mut pfad = [0u16; 1024];
+    if SHGetPathFromIDListW(pidl, pfad.as_mut_ptr()) != 0 {
+        SetWindowTextW(GetDlgItem(h, ID_ORDNER), pfad.as_ptr());
+    }
+    CoTaskMemFree(pidl as *const _);
 }
 
 unsafe fn uebernehmen(h: HWND) -> bool {
@@ -289,6 +417,18 @@ unsafe fn uebernehmen(h: HWND) -> bool {
             return false;
         }
     }
+    // Ordner: voller Pfad (C:\... oder \\Server\...); leer oder Standard = Bilder\EazyShot (folgt dem Bilder-Ordner)
+    let mut ordner = feldtext(h, ID_ORDNER).trim_end_matches('\\').to_string();
+    let b: Vec<char> = ordner.chars().collect();
+    let voll = (b.len() >= 3 && b[1] == ':' && b[2] == '\\') || ordner.starts_with("\\\\");
+    if !ordner.is_empty() && !voll {
+        MessageBoxW(h, wide("Ordner bitte als vollst\u{e4}ndigen Pfad angeben (z. B. C:\\Bilder\\EazyShot).").as_ptr(), wide("EazyShot").as_ptr(), MB_ICONWARNING);
+        SetFocus(GetDlgItem(h, ID_ORDNER));
+        return false;
+    }
+    if ordner.eq_ignore_ascii_case(&standard_ordner()) {
+        ordner.clear();
+    }
     let alt = holen();
     let ecke = SendMessageW(GetDlgItem(h, ID_ECKE), CB_GETCURSEL, 0, 0);
     let e = Einst {
@@ -298,7 +438,9 @@ unsafe fn uebernehmen(h: HWND) -> bool {
         auto_min: if (1..=120).contains(&min) { min } else { alt.auto_min },
         auto_zu: an(ID_ZU),
         zu_min: if (1..=120).contains(&zu_min) { zu_min } else { alt.zu_min },
-        dicke: alt.dicke,
+        jpg: an(ID_JPG),
+        ordner,
+        ..alt
     };
     if !schreiben(SCHLUESSEL, &e) {
         MessageBoxW(h, wide("Konnte die Einstellungen nicht speichern (HKCU\\Software\\EazyShot).").as_ptr(), wide("EazyShot").as_ptr(), MB_ICONWARNING);
@@ -325,6 +467,7 @@ pub unsafe extern "system" fn einst_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 IDCANCEL => {
                     DestroyWindow(h);
                 }
+                ID_WAHL => ordner_waehlen(h),
                 ID_STELLE | ID_MAUS | ID_FEST | ID_AUTO | ID_ZU => sperren(h),
                 _ => {}
             }
@@ -391,16 +534,33 @@ mod tests {
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(pfad).as_ptr()) };
         // leer = Standard
         assert_eq!(lesen(pfad), Einst::standard());
-        let e = Einst { position: POS_FEST, ecke: 4, auto_an: true, auto_min: 17, auto_zu: true, zu_min: 33, dicke: 3 };
+        let e = Einst {
+            position: POS_FEST,
+            ecke: 4,
+            auto_an: true,
+            auto_min: 17,
+            auto_zu: true,
+            zu_min: 33,
+            dicke: 3,
+            jpg: true,
+            ordner: "D:\\Ablage\\Sch\u{f6}ne Bilder".to_string(),
+            eigene: Some(0x12_34AB),
+            textgr: 40,
+        };
         assert!(schreiben(pfad, &e));
         assert_eq!(lesen(pfad), e);
+        // eigene Farbe weg -> Wert geloescht
+        assert!(schreiben(pfad, &Einst { eigene: None, ..e.clone() }));
+        assert_eq!(dword(pfad, "EigeneFarbe"), None);
         // unsinnige Werte -> Standard je Wert
-        let kaputt = Einst { position: 9, ecke: 7, auto_an: false, auto_min: 500, auto_zu: false, zu_min: 0, dicke: 9 };
+        let kaputt = Einst { position: 9, ecke: 7, auto_an: false, auto_min: 500, auto_zu: false, zu_min: 0, dicke: 9, ..Einst::standard() };
         assert!(schreiben(pfad, &Einst { auto_min: 120, ..kaputt }));
         let g = lesen(pfad);
         assert_eq!((g.position, g.ecke, g.auto_min, g.zu_min, g.dicke), (POS_STELLE, 3, 120, 1, 3));
+        // Ordner leer = Standard Bilder\EazyShot
+        assert!(ordner_voll(&g).ends_with("\\EazyShot"), "{}", ordner_voll(&g));
         unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(pfad).as_ptr()) };
         assert_eq!(dword(pfad, "AutoMinuten"), None);
-        println!("OK Registry HKCU\\{} geschrieben, gelesen, geloescht", pfad);
+        println!("OK Registry HKCU\\{} geschrieben, gelesen, geloescht; Standardordner {}", pfad, ordner_voll(&g));
     }
 }
