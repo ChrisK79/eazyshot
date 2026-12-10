@@ -25,6 +25,13 @@ pub const POS_STELLE: u32 = 0;
 pub const POS_MAUS: u32 = 1;
 pub const POS_FEST: u32 = 2;
 pub const ECKEN: [&str; 5] = ["oben links", "oben rechts", "unten links", "unten rechts", "Mitte"];
+// Symbolstil der Knoepfe oben (Kopieren, Schnellspeichern, Speichern, Pin, Zahnrad), Standard C
+pub const SYMBOLSTILE: [&str; 4] = [
+    "A - lila Kacheln, wei\u{df}e Symbole",
+    "B - farbige Kachel je Funktion",
+    "C - farbige Symbole (Standard)",
+    "D - helle Kacheln, lila Symbole",
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Einst {
@@ -39,6 +46,7 @@ pub struct Einst {
     pub ordner: String, // Ordner fuer Schnell-/Autospeichern; leer = Bilder\EazyShot
     pub eigene: Option<u32>, // eigene Farbe 0xRRGGBB
     pub textgr: u32, // Schriftgroesse Text bei 100 % (8..120)
+    pub symbole: u32, // Symbolstil Leiste oben: 0 A lila Kacheln, 1 B Kachel je Funktion, 2 C farbige Symbole, 3 D helle Kacheln
 }
 
 impl Einst {
@@ -55,12 +63,34 @@ impl Einst {
             ordner: String::new(),
             eigene: None,
             textgr: 20,
+            symbole: 2,
         }
     }
 }
 
 static AKTUELL: Mutex<Einst> = Mutex::new(Einst::standard());
 static mut FENSTER: HWND = null_mut();
+// Symbolstil beim Oeffnen des Einstellungsfensters: Klappliste zeigt den Stil sofort in offenen Bildfenstern (live),
+// Abbrechen/Schliessen ohne OK stellt diesen Wert wieder her. None = nichts zurueckzustellen (OK gedrueckt).
+static mut SYMBOL_VORHER: Option<u32> = None;
+
+/// alle offenen Bildfenster neu zeichnen (Symbolstil gilt sofort)
+unsafe fn bildfenster_neu() {
+    let k = wide(crate::bild::KLASSE);
+    let mut b = FindWindowExW(null_mut(), null_mut(), k.as_ptr(), null());
+    while !b.is_null() {
+        InvalidateRect(b, null(), 0);
+        b = FindWindowExW(null_mut(), b, k.as_ptr(), null());
+    }
+}
+
+/// Symbolstil nur im Speicher setzen (Vorschau beim Durchblaettern), Registry erst bei OK
+unsafe fn symbol_live(stil: u32) {
+    if (stil as usize) < SYMBOLSTILE.len() {
+        AKTUELL.lock().unwrap().symbole = stil;
+        bildfenster_neu();
+    }
+}
 
 pub fn holen() -> Einst {
     AKTUELL.lock().unwrap().clone()
@@ -146,7 +176,8 @@ pub fn lesen(pfad: &str) -> Einst {
     let ordner = text(pfad, "Ordner").unwrap_or_default();
     let eigene = dword(pfad, "EigeneFarbe").filter(|v| *v <= 0xFF_FFFF);
     let textgr = dword(pfad, "Textgroesse").filter(|v| (8..=120).contains(v)).unwrap_or(s.textgr);
-    Einst { position, ecke, auto_an, auto_min, auto_zu, zu_min, dicke, jpg, ordner, eigene, textgr }
+    let symbole = dword(pfad, "Symbolstil").filter(|v| *v < SYMBOLSTILE.len() as u32).unwrap_or(s.symbole);
+    Einst { position, ecke, auto_an, auto_min, auto_zu, zu_min, dicke, jpg, ordner, eigene, textgr, symbole }
 }
 
 /// schreibt alle Werte (Schluessel wird bei Bedarf angelegt)
@@ -167,6 +198,7 @@ pub fn schreiben(pfad: &str, e: &Einst) -> bool {
             ("Strichstaerke", e.dicke.min(3)),
             ("Dateityp", e.jpg as u32),
             ("Textgroesse", e.textgr.clamp(8, 120)),
+            ("Symbolstil", e.symbole.min(SYMBOLSTILE.len() as u32 - 1)),
         ] {
             ok &= RegSetValueExW(k, wide(name).as_ptr(), 0, REG_DWORD, &wert as *const u32 as *const u8, 4) == 0;
         }
@@ -227,6 +259,7 @@ const ID_ORDNER: i32 = 109;
 const ID_WAHL: i32 = 110;
 const ID_PNG: i32 = 111;
 const ID_JPG: i32 = 112;
+const ID_SYMBOLE: i32 = 113;
 
 static mut AKTX: HANDLE = null_mut();
 
@@ -268,7 +301,7 @@ pub unsafe fn oeffnen() {
     let z = |v: f32| (v * s) as i32;
 
     let stil = WS_CAPTION | WS_SYSMENU | WS_POPUP;
-    let (cw, ch) = (z(400.0), z(440.0));
+    let (cw, ch) = (z(400.0), z(486.0));
     let mut rc = RECT { left: 0, top: 0, right: cw, bottom: ch };
     AdjustWindowRectEx(&mut rc, stil, 0, WS_EX_DLGMODALFRAME);
     let (fw, fh) = (rc.right - rc.left, rc.bottom - rc.top);
@@ -344,8 +377,16 @@ pub unsafe fn oeffnen() {
     SendMessageW(c2, BM_SETCHECK, e.auto_zu as usize, 0);
     el("STATIC", "Mit Speichern: schlie\u{df}t nur, wenn das Bild gespeichert ist.", 0, 52, 352, 330, 20, 0, false);
     el("STATIC", "", 0x10 /* SS_ETCHEDHORZ */, 20, 380, 360, 2, 0, false);
-    el("BUTTON", "OK", bs(BS_DEFPUSHBUTTON) | WS_TABSTOP | WS_GROUP, 196, 396, 90, 28, IDOK, false);
-    el("BUTTON", "Abbrechen", WS_TABSTOP, 292, 396, 90, 28, IDCANCEL, false);
+    el("STATIC", "Symbole oben:", 0, 20, 397, 100, 20, 0, true);
+    let cs = el("COMBOBOX", "", bs(CBS_DROPDOWNLIST) | WS_VSCROLL | WS_TABSTOP | WS_GROUP, 124, 393, 256, 200, ID_SYMBOLE, false);
+    for t in SYMBOLSTILE {
+        SendMessageW(cs, CB_ADDSTRING, 0, wide(t).as_ptr() as isize);
+    }
+    SendMessageW(cs, CB_SETCURSEL, e.symbole as usize, 0);
+    SYMBOL_VORHER = Some(e.symbole);
+    el("STATIC", "", 0x10 /* SS_ETCHEDHORZ */, 20, 428, 360, 2, 0, false);
+    el("BUTTON", "OK", bs(BS_DEFPUSHBUTTON) | WS_TABSTOP | WS_GROUP, 196, 444, 90, 28, IDOK, false);
+    el("BUTTON", "Abbrechen", WS_TABSTOP, 292, 444, 90, 28, IDCANCEL, false);
     SetWindowLongPtrW(h, GWLP_USERDATA, Box::into_raw(Box::new((f, ff))) as isize);
     sperren(h);
     if !ctx.is_null() {
@@ -431,7 +472,9 @@ unsafe fn uebernehmen(h: HWND) -> bool {
     }
     let alt = holen();
     let ecke = SendMessageW(GetDlgItem(h, ID_ECKE), CB_GETCURSEL, 0, 0);
+    let sym = SendMessageW(GetDlgItem(h, ID_SYMBOLE), CB_GETCURSEL, 0, 0);
     let e = Einst {
+        symbole: if (0..SYMBOLSTILE.len() as isize).contains(&sym) { sym as u32 } else { alt.symbole },
         position: if an(ID_MAUS) { POS_MAUS } else if an(ID_FEST) { POS_FEST } else { POS_STELLE },
         ecke: if (0..5).contains(&ecke) { ecke as u32 } else { alt.ecke },
         auto_an: an(ID_AUTO),
@@ -461,13 +504,22 @@ pub unsafe extern "system" fn einst_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPAR
             match id {
                 IDOK => {
                     if uebernehmen(h) {
+                        SYMBOL_VORHER = None;
                         DestroyWindow(h);
+                        bildfenster_neu();
                     }
                 }
                 IDCANCEL => {
                     DestroyWindow(h);
                 }
                 ID_WAHL => ordner_waehlen(h),
+                // Klappliste Symbole: jede Auswahl (Pfeiltasten, Mausrad, Klick) sofort in den Bildfenstern zeigen
+                ID_SYMBOLE if ((wp >> 16) & 0xFFFF) as u32 == CBN_SELCHANGE => {
+                    let sel = SendMessageW(GetDlgItem(h, ID_SYMBOLE), CB_GETCURSEL, 0, 0);
+                    if sel >= 0 {
+                        symbol_live(sel as u32);
+                    }
+                }
                 ID_STELLE | ID_MAUS | ID_FEST | ID_AUTO | ID_ZU => sperren(h),
                 _ => {}
             }
@@ -483,6 +535,12 @@ pub unsafe extern "system" fn einst_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_DESTROY => {
             FENSTER = null_mut();
+            // ohne OK geschlossen: live gezeigten Symbolstil zuruecknehmen
+            let vorher = SYMBOL_VORHER;
+            SYMBOL_VORHER = None;
+            if let Some(v) = vorher {
+                symbol_live(v);
+            }
             let p = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut (HFONT, HFONT);
             SetWindowLongPtrW(h, GWLP_USERDATA, 0);
             if !p.is_null() {
@@ -546,6 +604,7 @@ mod tests {
             ordner: "D:\\Ablage\\Sch\u{f6}ne Bilder".to_string(),
             eigene: Some(0x12_34AB),
             textgr: 40,
+            symbole: 3,
         };
         assert!(schreiben(pfad, &e));
         assert_eq!(lesen(pfad), e);

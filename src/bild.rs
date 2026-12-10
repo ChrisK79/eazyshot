@@ -23,6 +23,7 @@ pub const KLASSE: &str = "EazyShotBild";
 pub const KLASSE_EIN: &str = "EazyShotEinblendung";
 const LEISTE: f32 = 36.0; // Hoehe je Leiste (oben und unten, bei 100 %)
 const RAND: f32 = 8.0; // Abstand Bild zum Fensterrand
+const SCHATTEN: f32 = 5.0; // Schatten rechts/unten am Bild (Platz unter dem Bild, damit er nicht in die Leiste ragt)
 const MIN_BREITE: f32 = 384.0; // Client-Breite mindestens (oben 5 Knoepfe + 2 Restzeiten, unten alle Malwerkzeuge)
 // Iconfarbe (lila Kachel) fuer Titelleiste und Symbole oben, hell-lila fuer die Leiste oben
 const LILA: (u32, u32, u32) = (0x53, 0x4A, 0xB7);
@@ -224,7 +225,7 @@ pub unsafe fn oeffnen(pix: Vec<u8>, w: i32, h: i32, sx: i32, sy: i32, arbeit: RE
     let stil = WS_OVERLAPPEDWINDOW;
     // Client-Groesse: Bild 1:1, mindestens MIN_BREITE, hoechstens 90 % des Arbeitsbereichs; Leiste oben + Rand + Leiste unten
     let mut cw = (w + 2 * rand).max((MIN_BREITE * scale) as i32);
-    let mut ch = h + leisten_h(scale) + rand;
+    let mut ch = h + leisten_h(scale) + rand + (SCHATTEN * scale) as i32;
     let mut rc = RECT { left: 0, top: 0, right: cw, bottom: ch };
     AdjustWindowRectEx(&mut rc, stil, 0, 0);
     let rahmen_w = (rc.right - rc.left) - cw;
@@ -448,7 +449,7 @@ unsafe fn gespeichert_titel(h: HWND, b: &mut Bild, pfad: &str) {
 fn bildlage(s: f32, rc: &RECT, b: &Bild) -> (i32, i32, i32, i32, f32) {
     let rand = (RAND * s) as i32;
     let aw = (rc.right - 2 * rand).max(1);
-    let ah = (rc.bottom - leisten_h(s) - rand).max(1);
+    let ah = (rc.bottom - leisten_h(s) - rand - (SCHATTEN * s) as i32).max(1);
     let fak = (aw as f32 / b.w as f32).min(ah as f32 / b.h as f32).min(1.0);
     let dw = ((b.w as f32 * fak) as i32).max(1);
     let dh = ((b.h as f32 * fak) as i32).max(1);
@@ -468,9 +469,6 @@ fn ins_bild(h: HWND, b: &Bild, x: i32, y: i32, streng: bool) -> Option<(f32, f32
     Some((ix, iy))
 }
 
-unsafe fn symbolschrift(px: i32) -> HFONT {
-    CreateFontW(-px, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, wide("Segoe MDL2 Assets").as_ptr())
-}
 
 // ---------- GDI+: geglaettete Markierungen ----------
 
@@ -597,17 +595,78 @@ fn endbild(b: &Bild) -> Vec<u8> {
 
 // ---------- Zeichnen ----------
 
+// COLORREF (0x00BBGGRR) -> GDI+ ARGB
+fn cref_argb(c: u32) -> u32 {
+    0xFF00_0000 | ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF)
+}
+
+// GDI+-Flaeche auf dem DC mit Glaettung (Kanten, Symbole); None wenn GDI+ fehlt
+unsafe fn gp(dc: HDC) -> Option<*mut GpGraphics> {
+    if !gdip_an() {
+        return None;
+    }
+    let mut g: *mut GpGraphics = null_mut();
+    if GdipCreateFromHDC(dc, &mut g) != 0 || g.is_null() {
+        return None;
+    }
+    GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+    GdipSetPixelOffsetMode(g, PixelOffsetModeHalf);
+    GdipSetTextRenderingHint(g, TextRenderingHintAntiAlias);
+    Some(g)
+}
+
+// abgerundete Kachel geglaettet (GDI+-Pfad aus 4 Boegen)
 unsafe fn knopf_flaeche(dc: HDC, r: &RECT, fuell: u32, rahmen: Option<u32>, s: f32) {
-    let pinsel = CreateSolidBrush(fuell);
-    let stift = CreatePen(PS_SOLID, 1, rahmen.unwrap_or(fuell));
-    let ap = SelectObject(dc, pinsel);
-    let ast = SelectObject(dc, stift);
-    let ecke = (8.0 * s) as i32;
-    RoundRect(dc, r.left, r.top, r.right, r.bottom, ecke, ecke);
-    SelectObject(dc, ap);
-    SelectObject(dc, ast);
-    DeleteObject(pinsel);
-    DeleteObject(stift);
+    let Some(g) = gp(dc) else { return };
+    let (x, y) = (r.left as f32 + 0.5, r.top as f32 + 0.5);
+    let (w, h) = ((r.right - r.left) as f32 - 1.0, (r.bottom - r.top) as f32 - 1.0);
+    let d = (8.0 * s).min(w).min(h);
+    let mut p: *mut GpPath = null_mut();
+    GdipCreatePath(FillModeAlternate, &mut p);
+    GdipAddPathArc(p, x, y, d, d, 180.0, 90.0);
+    GdipAddPathArc(p, x + w - d, y, d, d, 270.0, 90.0);
+    GdipAddPathArc(p, x + w - d, y + h - d, d, d, 0.0, 90.0);
+    GdipAddPathArc(p, x, y + h - d, d, d, 90.0, 90.0);
+    GdipClosePathFigure(p);
+    let mut pin: *mut GpSolidFill = null_mut();
+    GdipCreateSolidFill(cref_argb(fuell), &mut pin);
+    GdipFillPath(g, pin as *mut GpBrush, p);
+    GdipDeleteBrush(pin as *mut GpBrush);
+    if let Some(rc) = rahmen {
+        let mut pen: *mut GpPen = null_mut();
+        GdipCreatePen1(cref_argb(rc), 1.0 * s.max(1.0), UnitPixel, &mut pen);
+        GdipDrawPath(g, pen, p);
+        GdipDeletePen(pen);
+    }
+    GdipDeletePath(p);
+    GdipDeleteGraphics(g);
+}
+
+// Zeichen (Symbol aus "Segoe MDL2 Assets" oder Text in Segoe UI) geglaettet mittig in r; farbe als COLORREF
+unsafe fn zeichen_malen(dc: HDC, r: &RECT, t: &str, schrift: &str, px: f32, fett: bool, farbe: u32) {
+    let Some(g) = gp(dc) else { return };
+    let mut fam: *mut GpFontFamily = null_mut();
+    if GdipCreateFontFamilyFromName(wide(schrift).as_ptr(), null_mut(), &mut fam) == 0 && !fam.is_null() {
+        let mut font: *mut GpFont = null_mut();
+        if GdipCreateFont(fam, px, if fett { FontStyleBold } else { FontStyleRegular }, UnitPixel, &mut font) == 0 && !font.is_null() {
+            let mut fmt: *mut GpStringFormat = null_mut();
+            GdipStringFormatGetGenericTypographic(&mut fmt);
+            let mut f2: *mut GpStringFormat = null_mut();
+            GdipCloneStringFormat(fmt, &mut f2);
+            GdipSetStringFormatAlign(f2, StringAlignmentCenter);
+            GdipSetStringFormatLineAlign(f2, StringAlignmentCenter);
+            let mut pin: *mut GpSolidFill = null_mut();
+            GdipCreateSolidFill(cref_argb(farbe), &mut pin);
+            let tw: Vec<u16> = t.encode_utf16().collect();
+            let rf = RectF { X: r.left as f32, Y: r.top as f32, Width: (r.right - r.left) as f32, Height: (r.bottom - r.top) as f32 };
+            GdipDrawString(g, tw.as_ptr(), tw.len() as i32, font, &rf, f2, pin as *mut GpBrush);
+            GdipDeleteBrush(pin as *mut GpBrush);
+            GdipDeleteStringFormat(f2);
+            GdipDeleteFont(font);
+        }
+        GdipDeleteFontFamily(fam);
+    }
+    GdipDeleteGraphics(g);
 }
 
 fn restzeit(b: &Bild) -> Option<String> {
@@ -621,8 +680,45 @@ fn restzeit(b: &Bild) -> Option<String> {
     Some(format!("{} in {}:{:02}", was, rest / 60, rest % 60))
 }
 
+// Knoepfe oben je Symbolstil (einst::SYMBOLSTILE): Flaeche, Rahmen, Symbolfarbe; i = K_KOPIEREN..=K_EINST
+// A lila Kacheln + weiss, B Kachel je Funktion + weiss, C farbiges Symbol ohne Kachel (Standard), D weisse Kachel + lila
+fn oben_farben(stil: u32, i: usize, aktiv: bool, hover: bool) -> (Option<u32>, Option<u32>, u32) {
+    let c = |t: (u32, u32, u32)| rgb(t.0, t.1, t.2);
+    let weiss = rgb(0xFF, 0xFF, 0xFF);
+    // je Funktion: Kopieren blau, Schnellspeichern orange, Speichern gruen, Pin koralle, Zahnrad grau (hell, dunkel)
+    const FUNK: [((u32, u32, u32), (u32, u32, u32)); 5] = [
+        ((0x37, 0x8A, 0xDD), (0x18, 0x5F, 0xA5)),
+        ((0xEF, 0x9F, 0x27), (0xBA, 0x75, 0x17)),
+        ((0x1D, 0x9E, 0x75), (0x0F, 0x6E, 0x56)),
+        ((0xD8, 0x5A, 0x30), (0x99, 0x3C, 0x1D)),
+        ((0x88, 0x87, 0x80), (0x5F, 0x5E, 0x5A)),
+    ];
+    let (hell, dunkel) = FUNK[i.min(4)];
+    let lila_dunkel = (0x3C, 0x34, 0x89);
+    match stil {
+        0 => (Some(c(if hover || aktiv { lila_dunkel } else { LILA })), None, weiss),
+        1 => (Some(c(if hover || aktiv { dunkel } else { hell })), None, weiss),
+        3 => {
+            if aktiv {
+                (Some(c(LILA)), None, weiss)
+            } else {
+                (Some(c(if hover { LILA_HOVER } else { (0xFF, 0xFF, 0xFF) })), Some(rgb(0xAF, 0xA9, 0xEC)), c(lila_dunkel))
+            }
+        }
+        _ => {
+            if aktiv {
+                (Some(c(dunkel)), None, weiss)
+            } else if hover {
+                (Some(c(LILA_HOVER)), None, c(dunkel))
+            } else {
+                (None, None, c(dunkel))
+            }
+        }
+    }
+}
+
 // ein Knopf (Symbol, flach; Flaeche bei Maus darueber, aktiv, Haken oder Fehler). Farbpunkte malt GDI+.
-unsafe fn knopf_zeichnen(dc: HDC, s: f32, b: &Bild, i: usize, r: &RECT, hover: i32, sym: HFONT) {
+unsafe fn knopf_zeichnen(dc: HDC, s: f32, b: &Bild, i: usize, r: &RECT, hover: i32) {
     if (K_FARBE..K_FARBE + 5).contains(&i) {
         return;
     }
@@ -633,20 +729,16 @@ unsafe fn knopf_zeichnen(dc: HDC, s: f32, b: &Bild, i: usize, r: &RECT, hover: i
         || (i == K_SCHNELL && matches!(b.hinweis, H_SCHNELL_OK | H_AUTO_OK));
     let fehler = (i == K_KOPIEREN && b.hinweis == H_FEHLER) || (i == K_SCHNELL && matches!(b.hinweis, H_AUTO_FEHLER | H_SCHNELL_FEHLER | H_ZU_FEHLER));
     let leer = i == K_RUECK && b.formen.is_empty();
-    let oben = i <= K_EINST; // Knoepfe der Leiste oben: einheitlich lila
-    let lila = rgb(LILA.0, LILA.1, LILA.2);
+    let oben = i <= K_EINST; // Knoepfe der Leiste oben: Stil aus den Einstellungen
+    let stil = einst::holen().symbole;
     let (fuell, rahmen, farbe) = if fehler {
         (Some(rgb(0xFC, 0xEB, 0xEB)), Some(rgb(0xE2, 0x4B, 0x4A)), rgb(0xA3, 0x2D, 0x2D))
     } else if haken {
         (Some(rgb(0xEA, 0xF3, 0xDE)), Some(rgb(0x97, 0xC4, 0x59)), rgb(0x3B, 0x6D, 0x11))
-    } else if aktiv && oben {
-        (Some(lila), None, rgb(0xFF, 0xFF, 0xFF)) // Pin an: lila Flaeche, weisses Symbol
+    } else if oben {
+        oben_farben(stil, i, aktiv, hover == i as i32)
     } else if aktiv {
         (Some(rgb(0xEE, 0xED, 0xFE)), Some(rgb(0x7F, 0x77, 0xDD)), rgb(0x3C, 0x34, 0x89))
-    } else if oben && hover == i as i32 {
-        (Some(rgb(LILA_HOVER.0, LILA_HOVER.1, LILA_HOVER.2)), None, rgb(0x3C, 0x34, 0x89))
-    } else if oben {
-        (None, None, lila)
     } else if leer {
         (None, None, rgb(0xB4, 0xB2, 0xA9))
     } else if hover == i as i32 {
@@ -657,16 +749,10 @@ unsafe fn knopf_zeichnen(dc: HDC, s: f32, b: &Bild, i: usize, r: &RECT, hover: i
     if let Some(f) = fuell {
         knopf_flaeche(dc, r, f, rahmen, s);
     }
-    SetTextColor(dc, farbe);
-    let mut tr = *r;
     if i == K_DICKE {
         // Strichstaerke = Linie (GDI+); bei Text "A" + Schriftgroesse
         if textmodus(b) {
-            let f = schrift((11.0 * s) as i32, true);
-            let af = SelectObject(dc, f);
-            DrawTextW(dc, wide(&format!("A{}", b.text_gr)).as_ptr(), -1, &mut tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            SelectObject(dc, af);
-            DeleteObject(f);
+            zeichen_malen(dc, r, &format!("A{}", b.text_gr), "Segoe UI", 11.0 * s, true, farbe);
         }
         return;
     }
@@ -686,12 +772,12 @@ unsafe fn knopf_zeichnen(dc: HDC, s: f32, b: &Bild, i: usize, r: &RECT, hover: i
     };
     // Text-Werkzeug: Buchstabe "A" in Segoe UI statt Symbolschrift
     let text_a = !haken && i == K_WERKZEUG + TEXT as usize;
-    let fa = if text_a { schrift((17.0 * s) as i32, true) } else { null_mut() };
-    let af = SelectObject(dc, if text_a { fa } else { sym });
-    DrawTextW(dc, wide(zeichen).as_ptr(), -1, &mut tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    SelectObject(dc, af);
+    // Stil C (farbige Symbole ohne Kachel): Symbole oben groesser, damit sie klar sichtbar sind
+    let gross = oben && stil == 2 && !haken && !fehler;
     if text_a {
-        DeleteObject(fa);
+        zeichen_malen(dc, r, zeichen, "Segoe UI", 17.0 * s, true, farbe);
+    } else {
+        zeichen_malen(dc, r, zeichen, "Segoe MDL2 Assets", if gross { 18.0 } else { 15.0 } * s, false, farbe);
     }
 }
 
@@ -772,14 +858,12 @@ unsafe fn zeichne(h: HWND, dc: HDC, b: &Bild) {
     DeleteObject(ol);
 
     let l = lage(s, &rc, b);
-    let sym = symbolschrift((15.0 * s) as i32);
     SetBkMode(dc, TRANSPARENT as _);
     for i in 0..ANZ {
         if let Some(r) = l.r[i] {
-            knopf_zeichnen(dc, s, b, i, &r, b.hover, sym);
+            knopf_zeichnen(dc, s, b, i, &r, b.hover);
         }
     }
-    DeleteObject(sym);
     // feine Trennlinien zwischen Werkzeugen / Farben / Strichstaerke
     let k = &l.r;
     let mitte_x = |a: Option<RECT>, z: Option<RECT>| match (a, z) {
@@ -848,9 +932,23 @@ unsafe fn zeichne(h: HWND, dc: HDC, b: &Bild) {
 
     // Bild: 1:1, bei zu kleinem Fenster verkleinert (Seitenverhaeltnis bleibt)
     let (bx, by, dw, dh, fak) = bildlage(s, &rc, b);
-    let rahmen = CreateSolidBrush(rgb(0xD3, 0xD1, 0xC7));
-    let rr = RECT { left: bx - 1, top: by - 1, right: bx + dw + 1, bottom: by + dh + 1 };
-    FrameRect(dc, &rr, rahmen);
+    // Variante B (Wunsch User 10.12.2026): weicher Schatten rechts unten + 2 px dunkler Rahmen, damit das Bild
+    // sichtbar als eigenes Bild im Fenster liegt. Schatten = 4 Stufen von hell (aussen) nach dunkel (innen),
+    // jeweils um k px nach rechts unten versetzt; das Bild deckt danach die Innenflaeche ab.
+    let px = |n: f32| ((n * s) as i32).max(1);
+    let stufen = [(5.0, 0xE3, 0xE2, 0xDF), (4.0, 0xD4, 0xD3, 0xD0), (3.0, 0xC2, 0xC1, 0xBE), (2.0, 0xAE, 0xAD, 0xAA)];
+    for (k, r, g, bl) in stufen {
+        let sb = CreateSolidBrush(rgb(r, g, bl));
+        let o = px(k);
+        FillRect(dc, &RECT { left: bx + o, top: by + o, right: bx + dw + o, bottom: by + dh + o }, sb);
+        DeleteObject(sb);
+    }
+    let rahmen = CreateSolidBrush(rgb(0x44, 0x44, 0x41));
+    let rd = px(2.0);
+    for i in 1..=rd {
+        let rr = RECT { left: bx - i, top: by - i, right: bx + dw + i, bottom: by + dh + i };
+        FrameRect(dc, &rr, rahmen);
+    }
     DeleteObject(rahmen);
     let mut bi: BITMAPINFO = zeroed();
     bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
@@ -888,13 +986,7 @@ unsafe fn x_zeichnen(dc: HDC, s: f32, xr: &RECT, drauf: bool) {
     if drauf {
         knopf_flaeche(dc, xr, rgb(0xFC, 0xEB, 0xEB), None, s);
     }
-    let xs = symbolschrift((8.0 * s) as i32);
-    let ax = SelectObject(dc, xs);
-    SetTextColor(dc, if drauf { rgb(0xA3, 0x2D, 0x2D) } else { rgb(0x88, 0x87, 0x80) });
-    let mut xr2 = *xr;
-    DrawTextW(dc, wide("\u{E711}").as_ptr(), -1, &mut xr2, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    SelectObject(dc, ax);
-    DeleteObject(xs);
+    zeichen_malen(dc, xr, "\u{E711}", "Segoe MDL2 Assets", 8.0 * s, false, if drauf { rgb(0xA3, 0x2D, 0x2D) } else { rgb(0x88, 0x87, 0x80) });
 }
 
 // ---------- Aktionen ----------
@@ -1450,7 +1542,7 @@ pub unsafe extern "system" fn bild_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_GETMINMAXINFO => {
             let mm = lp as *mut MINMAXINFO;
             let s = skal(h);
-            let mut r = RECT { left: 0, top: 0, right: (MIN_BREITE * s) as i32, bottom: ((2.0 * LEISTE + 2.0 * RAND + 60.0) * s) as i32 };
+            let mut r = RECT { left: 0, top: 0, right: (MIN_BREITE * s) as i32, bottom: ((2.0 * LEISTE + 2.0 * RAND + SCHATTEN + 60.0) * s) as i32 };
             AdjustWindowRectEx(&mut r, WS_OVERLAPPEDWINDOW, 0, 0);
             (*mm).ptMinTrackSize.x = r.right - r.left;
             (*mm).ptMinTrackSize.y = r.bottom - r.top;
